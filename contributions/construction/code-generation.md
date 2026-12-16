@@ -79,8 +79,14 @@ When the contract exists, also include these rules in the delegation prompt:
   the same rules.
 - Test the manual instrumentation in unit tests: use
   `opentelemetry-sdk-testing` (`OpenTelemetryExtension` for JUnit 5) and pass
-  its `OpenTelemetry` instance to the code. Unit tests do not run the
-  automatic instrumentation, so they cannot see its entry spans. Do not try
-  to test those here.
+  its `OpenTelemetry` instance to the code.
+- With the **Spring Boot starter**, also add one integration test for each
+  journey that the unit builds. Start the application with an in-memory span
+  exporter, call the entry point, and assert that a server span with the
+  contract's name exists (for example `POST /orders`). Do not disable the
+  SDK in this test.
+- With the **Java agent**, unit and integration tests do not run the agent,
+  so they cannot see its entry spans. Do not try to test those in the build.
+  The verification stage checks them.
 - In `code-summary.md`, add a section **Telemetry** that lists, for each
   journey, the spans and metrics the code makes, and the run settings it needs.
