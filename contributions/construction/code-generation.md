@@ -46,18 +46,27 @@ When the contract exists, also include these rules in the delegation prompt:
     for the automatic spans and metrics of HTTP servers, HTTP clients, JDBC
     and messaging. Add the agent to the run configuration (for example the
     start script, the Dockerfile or the systemd unit) and pin its version.
-  - Add the dependency `io.opentelemetry:opentelemetry-api` for code that
-    makes its own spans or metrics. Use `@WithSpan` from
-    `io.opentelemetry.instrumentation:opentelemetry-instrumentation-annotations`
-    for a journey step that the agent does not see.
+    Do not add the agent to the Maven or Gradle build of the application.
+  - Do not write request counters, error counters or timers for the entry
+    points. The agent emits `http.server.request.duration`, which gives the
+    RED metrics.
+  - For code that makes its own spans or metrics, add the dependency
+    `io.opentelemetry:opentelemetry-api` and inject an `OpenTelemetry`
+    instance (in Spring, one bean that returns `GlobalOpenTelemetry.get()`).
+    Do not call `GlobalOpenTelemetry` inside business code. `@WithSpan` from
+    `opentelemetry-instrumentation-annotations` is also fine for a journey
+    step the agent does not see, but it works only when the agent runs.
   - Make each business metric that the contract asks for with a `Meter` from
-    `GlobalOpenTelemetry`. Name it with dots, for example `orders.placed`.
+    the injected instance. Follow the OpenTelemetry naming rules: lowercase,
+    dot-separated, with a unit, for example `orders.created` with unit
+    `{order}`.
   - Log through SLF4J with Logback or Log4j 2. The agent adds `trace_id` and
     `span_id` to the log context. Write logs as JSON.
 - For other languages, use the OpenTelemetry SDK of that language and follow
   the same rules.
-- Add one test for each journey that proves the code makes the journey's
-  entry span. For Java, use `opentelemetry-sdk-testing` with an in-memory
-  span exporter.
+- Test the manual instrumentation in unit tests: use
+  `opentelemetry-sdk-testing` (`OpenTelemetryExtension` for JUnit 5) and pass
+  its `OpenTelemetry` instance to the code. Unit tests run without the agent,
+  so they cannot see the agent's entry spans. Do not try to test those here.
 - In `code-summary.md`, add a section **Telemetry** that lists, for each
   journey, the spans and metrics the code makes, and the run settings it needs.

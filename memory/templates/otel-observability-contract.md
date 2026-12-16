@@ -8,6 +8,16 @@
 | service.namespace | | run configuration |
 | deployment.environment.name | | the environment, at run time |
 
+## Telemetry Interface
+
+| Item | Value |
+| --- | --- |
+| Protocol | OTLP, http/protobuf |
+| Endpoint | from OTEL_EXPORTER_OTLP_ENDPOINT (set by the platform) |
+| Service identity | OTEL_SERVICE_NAME and OTEL_RESOURCE_ATTRIBUTES |
+| Semantic conventions | stable HTTP conventions |
+| Sampling | SDK default (parentbased_always_on); platform may change it with OTEL_TRACES_SAMPLER |
+
 ## Journeys
 
 | Id | Journey | Entry point | Stories |
@@ -18,13 +28,13 @@
 
 ### J1
 
-- Spans:
-- Metrics: request count, error count, duration
+- Spans: entry span (for example POST /orders), client spans
+- Metrics: http.server.request.duration (rate, errors, duration)
 - Logs: JSON, with trace_id and span_id
 
 ## Service Level Indicators
 
-| Journey | Indicator | Target | Status |
-| --- | --- | --- | --- |
-| J1 | Availability | 99.5% | proposed |
-| J1 | Latency (p95) | 500 ms | proposed |
+| Journey | Indicator | Target | Source | Status |
+| --- | --- | --- | --- | --- |
+| J1 | Availability | | | proposed |
+| J1 | Latency (p95) | | | proposed |

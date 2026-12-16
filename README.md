@@ -13,8 +13,9 @@ from it. Version 0.1 does only the first part.
 
 1. **NFR Requirements** writes `otel-observability-contract.md` for each
    service unit. The contract gives the service identity, the user journeys,
-   the signals for each journey and a RED baseline (rate, errors, duration)
-   for the service level indicators. The person confirms the journeys and the
+   the telemetry interface (OTLP, endpoint from the environment, semantic
+   conventions), the signals for each journey and a RED baseline (rate,
+   errors, duration) for the service level indicators. The person confirms the journeys and the
    targets.
 2. **Code Generation** reads the contract and the observability design, adds
    a plan step **Instrument with OpenTelemetry**, and gives the developer the
@@ -24,13 +25,16 @@ from it. Version 0.1 does only the first part.
    - Java: the OpenTelemetry Java agent for automatic spans and metrics,
      `@WithSpan` and a `Meter` for journey steps and business metrics,
      JSON logs with `trace_id` and `span_id`
-   - one test for each journey that proves its entry span exists
+   - unit tests for the manual spans and metrics, with
+     `opentelemetry-sdk-testing`
 
 Core AI-DLC does not do step 2 today: `code-generation` does not read
 `observability-design`. This plugin adds that input.
 
-The contract names no vendor and no backend. Where the telemetry goes is a
-setting of the collector, not of the code.
+The contract names no vendor and no backend. It states only the interface
+the service gives to the platform. The real collector belongs to the
+platform and is not a requirement of the service. Verification (planned for
+0.2) uses a collector that this plugin supplies as a test fixture.
 
 ## Layout
 

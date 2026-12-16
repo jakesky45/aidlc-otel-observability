@@ -6,6 +6,7 @@ adds:
     - otel-observability-contract
   required_sections:
     - "Service Identity"
+    - "Telemetry Interface"
     - "Journeys"
     - "Signals"
     - "Service Level Indicators"
@@ -29,23 +30,40 @@ service: Code Generation instruments the code from it.
    `service.name` (lowercase, hyphenated, from the unit name),
    `service.namespace` (the system or product name) and
    `deployment.environment.name` (supplied at run time, not in code).
-2. **Journeys.** Find the user journeys from the user stories, the
+2. **Telemetry Interface.** State how the service gives its telemetry to
+   the platform. This is an interface, not a collector configuration:
+   - protocol OTLP, `http/protobuf` unless the platform asks for `grpc`
+   - endpoint from `OTEL_EXPORTER_OTLP_ENDPOINT`, never written in code
+   - service identity from `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`
+   - the OpenTelemetry semantic conventions it follows (the stable HTTP
+     conventions for an HTTP service)
+   - sampling: the SDK default (`parentbased_always_on`); the platform can
+     change it with `OTEL_TRACES_SAMPLER` without a code change
+   Do not describe the collector, its version, its processors or the backend.
+   The platform owns the collector. It is not a requirement of this service.
+3. **Journeys.** Find the user journeys from the user stories, the
    requirements and the functional design. A journey is one thing a user or
    a caller does that must work, for example "place an order". Give each
    journey an id (`J1`, `J2`), a name, the entry point (HTTP route, message
    topic or scheduled job) and the stories it covers. Keep the list short:
    three to five journeys for a typical service.
-3. **Signals.** For each journey, list what the service must emit:
-   - one span for the entry point, named for the operation, for example
-     `POST /orders`
-   - child spans for each call to a database, a queue or another service
-   - the RED metrics: request count, error count and duration
+4. **Signals.** For each journey, list what the service must emit:
+   - the entry span, named by the semantic conventions: for HTTP,
+     `{method} {route}`, for example `POST /orders`
+   - client spans for each call to a database, a queue or another service
+   - the RED metrics, from the standard duration metric of the entry point:
+     for HTTP, `http.server.request.duration`. Its count gives the rate and
+     its `http.response.status_code` gives the errors. Do not ask for
+     separate request or error counters.
    - structured logs that carry `trace_id` and `span_id`
    Add a business metric only when a story or a requirement asks for it.
-4. **Service Level Indicators.** For each journey, give a RED baseline:
+5. **Service Level Indicators.** For each journey, give a RED baseline:
    availability (successful requests divided by all requests) and latency
-   (p95 duration). Propose a starting target for each, for example 99.5%
-   and 500 ms. Mark each target as **proposed**.
+   (p95 duration), both from the entry point's duration metric. Use a target
+   that an earlier stage already set (for example a response time in the
+   intent or the requirements) and name where it came from. Only when no
+   earlier stage set one, propose a starting target, for example 99.5% and
+   500 ms. Mark each target as **proposed**.
 
 Present the journeys and the proposed targets to the person in the same
 summary as the other NFR artifacts. The person confirms or changes them.
