@@ -1,6 +1,6 @@
 {
   "name": "otel-observability",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Makes the services that AI-DLC builds observable with OpenTelemetry. NFR Requirements writes an observability contract for each service unit. Code Generation instruments the code to that contract. Java first.",
   "author": {
     "name": "Jake Kudiersky"

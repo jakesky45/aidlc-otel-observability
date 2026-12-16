@@ -22,8 +22,9 @@ from it. Version 0.1 does only the first part.
    instrumentation rules:
    - only the OpenTelemetry API and SDK, no vendor SDK
    - OTLP to a collector, with the endpoint from `OTEL_EXPORTER_OTLP_ENDPOINT`
-   - Java: the OpenTelemetry Java agent for automatic spans and metrics,
-     `@WithSpan` and a `Meter` for journey steps and business metrics,
+   - Java: the approach the NFR design chose; if none, the OpenTelemetry Java
+     agent (the Spring Boot starter only for a named reason, such as a native
+     image); `@WithSpan` and a `Meter` for journey steps and business metrics;
      JSON logs with `trace_id` and `span_id`
    - unit tests for the manual spans and metrics, with
      `opentelemetry-sdk-testing`

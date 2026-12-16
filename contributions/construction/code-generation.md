@@ -41,32 +41,46 @@ When the contract exists, also include these rules in the delegation prompt:
 - Set the resource attributes from the contract's Service Identity with the
   standard variables `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`. Put
   them in the run configuration, not in code.
-- For **Java**:
-  - Use the OpenTelemetry Java agent (`-javaagent:opentelemetry-javaagent.jar`)
-    for the automatic spans and metrics of HTTP servers, HTTP clients, JDBC
-    and messaging. Add the agent to the run configuration (for example the
-    start script, the Dockerfile or the systemd unit) and pin its version.
-    Do not add the agent to the Maven or Gradle build of the application.
+- For **Java**, first choose how the service is instrumented:
+  - Use the approach that the NFR design or the tech stack decisions chose.
+    Do not change it.
+  - If no earlier stage chose, use the **OpenTelemetry Java agent**. Use the
+    **OpenTelemetry Spring Boot starter** instead only for a reason the plan
+    names, for example a GraalVM native image or a platform that cannot add
+    a `-javaagent` flag.
+  - Use one approach only. Never add both the agent and the starter.
+- With the **Java agent**:
+  - Add `-javaagent:opentelemetry-javaagent.jar` to the run configuration (for
+    example the start script, the Dockerfile or the systemd unit) and pin its
+    version. Do not add the agent to the Maven or Gradle build.
+  - In Spring, give the code its `OpenTelemetry` instance from one bean that
+    returns `GlobalOpenTelemetry.get()`.
+- With the **Spring Boot starter**:
+  - Add `io.opentelemetry.instrumentation:opentelemetry-spring-boot-starter`,
+    with its version from the `opentelemetry-instrumentation-bom` BOM.
+  - Configure it with the same standard `OTEL_*` variables. Inject the
+    `OpenTelemetry` bean that the starter provides.
+- With either approach:
   - Do not write request counters, error counters or timers for the entry
-    points. The agent emits `http.server.request.duration`, which gives the
-    RED metrics.
-  - For code that makes its own spans or metrics, add the dependency
-    `io.opentelemetry:opentelemetry-api` and inject an `OpenTelemetry`
-    instance (in Spring, one bean that returns `GlobalOpenTelemetry.get()`).
-    Do not call `GlobalOpenTelemetry` inside business code. `@WithSpan` from
-    `opentelemetry-instrumentation-annotations` is also fine for a journey
-    step the agent does not see, but it works only when the agent runs.
+    points. The instrumentation emits `http.server.request.duration`, which
+    gives the RED metrics.
+  - For code that makes its own spans or metrics, use
+    `io.opentelemetry:opentelemetry-api` through the injected `OpenTelemetry`
+    instance. Do not call `GlobalOpenTelemetry` inside business code.
+    `@WithSpan` is also fine for a journey step that the instrumentation does
+    not see.
   - Make each business metric that the contract asks for with a `Meter` from
     the injected instance. Follow the OpenTelemetry naming rules: lowercase,
     dot-separated, with a unit, for example `orders.created` with unit
     `{order}`.
-  - Log through SLF4J with Logback or Log4j 2. The agent adds `trace_id` and
-    `span_id` to the log context. Write logs as JSON.
+  - Log through SLF4J with Logback or Log4j 2, as JSON. Make sure each log
+    line carries `trace_id` and `span_id`.
 - For other languages, use the OpenTelemetry SDK of that language and follow
   the same rules.
 - Test the manual instrumentation in unit tests: use
   `opentelemetry-sdk-testing` (`OpenTelemetryExtension` for JUnit 5) and pass
-  its `OpenTelemetry` instance to the code. Unit tests run without the agent,
-  so they cannot see the agent's entry spans. Do not try to test those here.
+  its `OpenTelemetry` instance to the code. Unit tests do not run the
+  automatic instrumentation, so they cannot see its entry spans. Do not try
+  to test those here.
 - In `code-summary.md`, add a section **Telemetry** that lists, for each
   journey, the spans and metrics the code makes, and the run settings it needs.
