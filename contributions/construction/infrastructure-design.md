@@ -1,0 +1,54 @@
+---
+target: infrastructure-design
+plugin: otel-observability
+adds:
+  consumes:
+    - artifact: otel-observability-contract
+      required: false
+fragments:
+  - anchor: after-step:5
+    order: 100
+---
+
+## fragment: after-step:5
+
+### Step 5b (otel-observability): Keep the observability contract in step with the monitoring design
+
+Do this step for each unit of work of kind `service` that has
+`otel-observability-contract.md` in
+`<record>/construction/{unit-name}/nfr-requirements/`. Skip it for other units.
+
+NFR Requirements writes the contract before this stage decides the alarms.
+This step closes that gap. The contract stays the single source for the
+telemetry of the service.
+
+1. **Use the contract's names.** In `monitoring-design.md`, each metric in
+   **Metrics & KPIs**, **Alerts** and **SLIs / SLOs** that the service emits
+   must use the metric name and the attribute names of the contract's
+   **Signals** section. For request rate, errors and duration, use
+   `http.server.request.duration` with its semantic-convention attributes
+   (for example `http.response.status_code` and `http.route`). Do not invent
+   new metric names for them.
+2. **Find the gaps.** If an alarm, a dashboard or an SLO needs a metric or an
+   attribute that is not in the contract, add it to the contract's
+   **Signals** section. Give its name, its instrument, its unit and its
+   attributes.
+3. **Mark the alerting metrics.** For each metric that an alarm or an SLO in
+   `monitoring-design.md` uses, mark it **alerting** in the contract's
+   **Signals** section. Give the attribute values that the alarm filters on
+   (for example `reason=store_full`) and name the alarm or the SLO that uses
+   it. Code Generation records an alerting counter at 0 at startup with those
+   attributes, so the alarm has data before the first event. Observability
+   Verification always checks an alerting metric.
+4. **Check the SLIs.** Each SLI in `monitoring-design.md` must agree with the
+   contract's **Service Level Indicators** section: the same target, the same
+   window and the same metric. If they do not agree, change the one that is
+   wrong and give the reason.
+5. **Say what changed.** In the completion summary, add a line
+   "Observability contract: {N} metrics marked alerting, {M} added" or
+   "Observability contract: no change". If the contract changed after Code
+   Generation for this unit ran, say that Code Generation and Observability
+   Verification must run again for this unit.
+
+Do not put a collector configuration in the contract or in the monitoring
+design. The collector belongs to the platform.
