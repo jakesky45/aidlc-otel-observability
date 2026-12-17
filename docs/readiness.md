@@ -48,7 +48,12 @@ rounds across collector versions (default 0.167.0 and 0.166.0) and
 instrumentation versions (default 2.34.0 and 2.33.1), and logs each result.
 `--summary` marks each combination OK, FLAKY or WRONG.
 
-Matrix evidence: (not yet run)
+Matrix evidence: 17 Dec 2026, macOS arm64, plugin 0.2.6 tool: 1,388 runs in
+39 rounds (stopped early, enough evidence), 0 wrong, 0 flaky: all 36
+combinations OK (collector 0.167.0 and 0.166.0, instrumentation 2.34.0 with
+SDK 1.68.0 and 2.33.1 with SDK 1.67.0, nine cases each). Part of it ran
+while an AI-DLC session used the same machine. Run the matrix again before
+the collector pin moves or for a new instrumentation release.
 
 Evidence: 17 Dec 2026, plugin 0.2.5, otelcol 0.167.0, Spring Boot 4.1.3 with
 starter 2.34.0, macOS arm64: 6 of 6 cases behaved as expected. The first
