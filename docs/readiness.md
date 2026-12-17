@@ -100,7 +100,17 @@ with `aidlc config`, runs `aidlc plugin validate`, `test` and `build` as the
 authoring guide says, then `bun test tests/` on that install. Job `negative`
 runs the nine cases on Linux. It also runs nightly.
 
-Evidence: (no run yet)
+Evidence: run 50140521937, 17 Dec 2026, plugin 0.2.8: green on AI-DLC 2.12.0
+and 2.11.5 (validate VALID, plugin test 0 drops, 27 of 27 tests on each
+install) and on Linux (9 of 9 negative cases). The first run (50139773629)
+found two faults: the checkout folder must have the plugin's name, and on
+Linux the verify tool left the service running (fixed in 0.2.8).
+
+AI-DLC 2.11.5 composes the plugin but ignores `memory/templates/`, so the
+contract and verification templates do not arm the required-sections
+sensor there. The plugin works fully from 2.12.0.
+
+- [x] Step 4 done.
 
 ## 5. Compatibility with AI-DLC and the collector
 
