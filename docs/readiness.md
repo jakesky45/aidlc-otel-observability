@@ -144,3 +144,15 @@ A short summary with the evidence from this file on RFC #3343. Ask for
 stable anchors (or named anchors) for the fragments, and where third-party
 plugins are listed. This is a public post: it waits for the owner's
 approval.
+
+## After 1.0: candidates
+
+- Publish the health sampler as a versioned artefact (an agent extension
+  that is also a starter bean). Code Generation then adds it instead of
+  writing the same class in each service.
+- Dashboards and alarms as one reusable module, built on the
+  semantic-convention names (`http.server.request.duration`) and the
+  contract's alerting metrics. CloudWatch first.
+- Not a candidate: a wrapper library around the OpenTelemetry API. Code
+  depends on the API; standardise in configuration, conventions and
+  extensions.
