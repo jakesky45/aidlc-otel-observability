@@ -1,2 +1,4 @@
 dist/
 .DS_Store
+tests/e2e/.out/
+tests/fixtures/java-app/target/

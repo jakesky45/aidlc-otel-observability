@@ -1,0 +1,12 @@
+# Service identity and the OTLP endpoint come from the run configuration
+# (OTEL_SERVICE_NAME, OTEL_RESOURCE_ATTRIBUTES, OTEL_EXPORTER_OTLP_ENDPOINT).
+spring:
+  main:
+    banner-mode: off
+server:
+  port: 18081
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health

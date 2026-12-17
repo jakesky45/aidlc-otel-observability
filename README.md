@@ -93,6 +93,17 @@ bun $TOOLS/aidlc-plugin-test.ts . --install <project-with-aidlc> --harness claud
 The test composes the plugin into a copy of the project. It does not change
 the project.
 
+The negative test proves that the verify tool's checks catch faults. It
+needs Java 21 and Maven, and it downloads the fixture collector on its first
+run:
+
+```bash
+(cd tests/fixtures/java-app && mvn -B package -DskipTests)
+bun tests/e2e/negative.ts
+```
+
+`docs/readiness.md` lists what must be true before 1.0.
+
 ## Not done yet
 
 - Dashboards and alarms made from the contract at Observability Setup.

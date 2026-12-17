@@ -30,7 +30,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-export const PLUGIN_VERSION = "0.2.4";
+export const PLUGIN_VERSION = "0.2.5";
 // The fixture collector version. Move it on with plugin releases, after the
 // tests pass on the new version.
 export const PINNED_COLLECTOR_VERSION = "0.167.0";
@@ -345,10 +345,17 @@ function freePort(): Promise<number> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function waitFor(check: () => Promise<boolean>, timeoutMs: number, what: string): Promise<void> {
+async function waitFor(
+  check: () => Promise<boolean>,
+  timeoutMs: number,
+  what: string,
+  gone?: () => string | undefined, // a reason to stop waiting at once
+): Promise<void> {
   const end = Date.now() + timeoutMs;
   while (Date.now() < end) {
     if (await check().catch(() => false)) return;
+    const reason = gone?.();
+    if (reason) throw new Error(`${what} is not available: ${reason}`);
     await sleep(250);
   }
   throw new Error(`timed out after ${timeoutMs / 1000}s waiting for ${what}`);
@@ -463,6 +470,10 @@ export async function main(argv: string[]): Promise<number> {
       async () => (await fetch(base + plan.start.ready_path)).ok,
       (plan.start.ready_timeout_seconds ?? 60) * 1000,
       `the service at ${base}${plan.start.ready_path}`,
+      () =>
+        svc && svc.exitCode !== null
+          ? `it exited with code ${svc.exitCode} before it was ready; see ${join(workDir, "service.log")}`
+          : undefined,
     );
 
     const vars: Record<string, string> = {};
