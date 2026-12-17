@@ -74,7 +74,8 @@ plan covers one service. For several services, write one plan each, named
     "cwd": "<the workspace root, absolute>",
     "env": { "OTEL_SERVICE_NAME": "...", "OTEL_RESOURCE_ATTRIBUTES": "...", "SERVER_PORT": "<a free port>" },
     "base_url": "http://127.0.0.1:<that port>",
-    "ready_path": "<the readiness path>"
+    "ready_path": "<the readiness path>",
+    "java_agent": { "version": "<the agent version the run configuration pins>", "extensions": ["<agent extension jar the build makes>"] }
   },
   "journeys": [
     { "id": "J1", "name": "...", "request": { "method": "POST", "path": "/orders", "body": {} },
@@ -90,6 +91,16 @@ plan covers one service. For several services, write one plan each, named
 ```
 
 Rules:
+- Give `start.java_agent` only when the service runs with the OpenTelemetry
+  Java agent. Its `version` is the agent version that the run configuration
+  pins (for example the `ADD` line of the Dockerfile). Its `extensions` are
+  the agent extension jars that the build makes (for example the health
+  sampler), relative to `cwd`; build them before the run. Do not write
+  `-javaagent` or `-Dotel.javaagent.extensions` into `start.command`: the
+  tool gets that agent version from Maven Central, checks its SHA-256 and
+  attaches it with `JAVA_TOOL_OPTIONS`. The check `identity.instrumentation`
+  then proves that all telemetry came from the agent at that version, and
+  from nothing else. Leave `java_agent` out for the Spring Boot starter.
 - Put in `start.env` only the settings the run configuration gives the
   service (for example `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`). The
   tool sets the OTLP endpoint, the protocol and the exporters itself.
@@ -124,7 +135,8 @@ Run, from the workspace root:
 
 `bun {{HARNESS_DIR}}/tools/otel-observability-verify.ts --plan <record dir>/otel-observability-verify-plan.json --out <record dir>/otel-observability-evidence.json`
 
-The first run downloads the fixture collector (about 45 MB) to
+The first run downloads the fixture collector (about 45 MB), and for the
+Java agent path the agent (about 25 MB), to
 `~/.cache/aidlc-otel-observability/`. The tool prints one line for each
 check and writes the evidence file. Its logs and the captured telemetry are
 in `otel-observability-verify-run/` beside the evidence.

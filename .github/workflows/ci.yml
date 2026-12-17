@@ -107,7 +107,7 @@ jobs:
           cache: maven
           cache-dependency-path: otel-observability/tests/fixtures/**/pom.xml
 
-      - name: Cache the fixture collector
+      - name: Cache the fixture collector and the Java agent
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.cache/aidlc-otel-observability

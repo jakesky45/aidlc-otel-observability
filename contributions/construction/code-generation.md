@@ -90,7 +90,12 @@ When the contract exists, also include these rules in the delegation prompt:
     - with the Java agent, as an agent extension: a small jar with the same
       class and a `META-INF/services` entry for
       `AutoConfigurationCustomizerProvider`, loaded with
-      `-Dotel.javaagent.extensions=<jar>` in the run configuration
+      `-Dotel.javaagent.extensions=<jar>` in the run configuration. Build
+      the extension jar in the project's own build (a module of its own, or
+      a second jar of the same build), so that Build and Test makes it, and
+      copy it next to the agent in the run configuration. Its OpenTelemetry
+      SDK dependencies are compile-only (Maven `provided`): the agent gives
+      them at run time, so they are not a second instrumentation framework.
     The agent has no setting that excludes a URL path. Do not use the
     agent's declarative configuration file for this while the agent's
     support for it is experimental: it also stops the standard `OTEL_*`
@@ -117,3 +122,5 @@ When the contract exists, also include these rules in the delegation prompt:
   The verification stage checks them.
 - In `code-summary.md`, add a section **Telemetry** that lists, for each
   journey, the spans and metrics the code makes, and the run settings it needs.
+  With the Java agent, also give the pinned agent version and the path of
+  each agent extension jar that the build makes.

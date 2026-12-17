@@ -174,7 +174,7 @@ for (let round = 1; round <= rounds; round++) {
         n++;
         const t0 = Date.now();
         const dir = join(OUT, "matrix-run", c.name);
-        const { problems, failed } = await runCase(c, dir, { appDir: b.dir, collectorVersion: collector });
+        const { problems, failed } = await runCase(c, dir, { appDir: b.dir, collectorVersion: collector, otelVersion: otel });
         const row: Row = {
           at: new Date().toISOString(),
           round,

@@ -1,7 +1,7 @@
 // Unit tests for the verify tool's checks. They use captured OTLP JSON lines
 // shaped like the collector's file exporter output, so they need no collector.
 import { describe, expect, test } from "bun:test";
-import { collectorConfig, evaluate, fill, parseCaptured, pick, type VerifyPlan } from "../tools/otel-observability-verify.ts";
+import { collectorConfig, evaluate, fill, JAVA_AGENT_DISTRO, javaAgentUrl, javaToolOptions, parseCaptured, pick, type VerifyPlan } from "../tools/otel-observability-verify.ts";
 
 const res = (name: string, ns = "orders") => ({
   attributes: [
@@ -186,5 +186,51 @@ describe("otel-contract-signals sensor", () => {
       ],
     });
     expect(r).toEqual({ pass: false, findings_count: 1, failed: ["J1.span: missing"] });
+  });
+});
+
+describe("the Java agent path", () => {
+  const distro = (name: string, version: string) => ({
+    attributes: [
+      { key: "service.name", value: { stringValue: "orders-api" } },
+      { key: "telemetry.distro.name", value: { stringValue: name } },
+      { key: "telemetry.distro.version", value: { stringValue: version } },
+    ],
+  });
+  const sent = (...resources: ReturnType<typeof distro>[]) =>
+    parseCaptured(resources.map((r) => JSON.stringify({ resourceMetrics: [{ resource: r, scopeMetrics: [] }] })).join("\n"));
+  const agentPlan: VerifyPlan = {
+    service: { name: "orders-api" },
+    start: { command: "java -jar app.jar", base_url: "http://127.0.0.1:1", ready_path: "/", java_agent: { version: "2.34.0" } },
+    journeys: [],
+  };
+  const check = (cap: ReturnType<typeof parseCaptured>) => evaluate(agentPlan, cap, {}).find((c) => c.id === "identity.instrumentation");
+
+  test("passes when all telemetry comes from the agent at the pinned version", () => {
+    expect(check(sent(distro(JAVA_AGENT_DISTRO, "2.34.0")))?.pass).toBe(true);
+  });
+  test("fails when the agent did not attach (the starter sent the telemetry)", () => {
+    expect(check(sent(distro("opentelemetry-spring-boot-starter", "2.34.0")))?.pass).toBe(false);
+  });
+  test("fails when the agent version is not the pinned one", () => {
+    expect(check(sent(distro(JAVA_AGENT_DISTRO, "2.33.1")))?.pass).toBe(false);
+  });
+  test("fails when a second instrumentation sends too", () => {
+    expect(check(sent(distro(JAVA_AGENT_DISTRO, "2.34.0"), distro("opentelemetry-spring-boot-starter", "2.34.0")))?.pass).toBe(false);
+  });
+  test("is not checked without java_agent", () => {
+    expect(evaluate(plan, sent(distro("x", "1")), {}).some((c) => c.id === "identity.instrumentation")).toBe(false);
+  });
+  test("JAVA_TOOL_OPTIONS keeps existing options and adds the agent and its extensions", () => {
+    expect(javaToolOptions("/c/agent.jar", ["/w/a.jar", "/w/b.jar"], "-Xmx256m")).toBe(
+      "-Xmx256m -javaagent:/c/agent.jar -Dotel.javaagent.extensions=/w/a.jar,/w/b.jar",
+    );
+    expect(javaToolOptions("/c/agent.jar", [])).toBe("-javaagent:/c/agent.jar");
+  });
+  test("the agent comes from Maven Central, and only a release version is accepted", () => {
+    expect(javaAgentUrl("2.34.0")).toBe(
+      "https://repo1.maven.org/maven2/io/opentelemetry/javaagent/opentelemetry-javaagent/2.34.0/opentelemetry-javaagent-2.34.0.jar",
+    );
+    expect(() => javaAgentUrl("latest")).toThrow();
   });
 });

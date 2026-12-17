@@ -33,6 +33,7 @@ pass on a good one.
 | agent-good | none, with the Java agent and the sampler extension | nothing |
 | agent-no-extension | the Java agent runs without the sampler extension | `J3.no_span` |
 | agent-no-zero-init | with the Java agent, the alerting counter is not recorded at startup | `metric.fixture.items.rejected` |
+| agent-and-starter | the plan says the Java agent, but the build also has the Spring Boot starter | `identity.instrumentation` |
 
 Not a runtime check: hand-written RED counters (for example an
 `http_requests_total` counter next to `http.server.request.duration`). A
@@ -60,7 +61,11 @@ starter 2.34.0, macOS arm64: 6 of 6 cases behaved as expected. The first
 run also found a tool fault: when the service exited at startup, the tool
 waited for the full timeout. Fixed in 0.2.5. Second run, 17 Dec 2026, plugin 0.2.6, with the agent cases and the rule
 that a case fails on exactly its named checks: 9 of 9 cases behaved as
-expected, with the starter and with the Java agent 2.34.0.
+expected, with the starter and with the Java agent 2.34.0. Third run,
+17 Dec 2026, plugin 0.2.12: the agent cases now attach the agent through
+`start.java_agent` (the tool gets it from Maven Central and checks its
+SHA-256); 10 of 10 cases behaved as expected, with the new
+agent-and-starter case.
 
 - [x] Step 1 done.
 
@@ -76,7 +81,14 @@ Both AI-DLC runs so far chose the Spring Boot starter.
   `addSamplerCustomizer`, as a bean with the starter and as an agent
   extension with the agent. The agent's declarative configuration has a
   rule-based sampler, but the agent's support for it is experimental.
-- Still to do: one AI-DLC run where the design chooses the agent.
+- Since 0.2.12, the verify plan names the agent version that the run
+  configuration pins, and the tool attaches that agent itself. The check
+  `identity.instrumentation` proves that all telemetry came from the agent
+  at that version. Found before the room-booking run reached Code
+  Generation: that service gets the agent only inside its image, so a
+  local run had no agent jar.
+- Still to do: one AI-DLC run where the design chooses the agent (the
+  room-booking run, in progress).
 
 Evidence: 17 Dec 2026, plugin 0.2.6: agent-good PASS; agent-no-extension
 fails only `J3.no_span`; agent-no-zero-init fails only the alerting metric.
@@ -103,7 +115,7 @@ Workflow: `.github/workflows/ci.yml`. Job `plugin` installs AI-DLC 2.12.0
 and 2.11.5 (signed releases, attestation checked), makes a scratch project
 with `aidlc config`, runs `aidlc plugin validate`, `test` and `build` as the
 authoring guide says, then `bun test tests/` on that install. Job `negative`
-runs the nine cases on Linux. It also runs nightly.
+runs the negative cases on Linux. It also runs nightly.
 
 Evidence: run 50140521937, 17 Dec 2026, plugin 0.2.8: green on AI-DLC 2.12.0
 and 2.11.5 (validate VALID, plugin test 0 drops, 27 of 27 tests on each

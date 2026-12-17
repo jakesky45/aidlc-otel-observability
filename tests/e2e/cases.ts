@@ -8,8 +8,13 @@ import { main, type Evidence, type VerifyPlan } from "../../tools/otel-observabi
 
 export const ROOT = resolve(import.meta.dir, "../..");
 export const APP = join(ROOT, "tests/fixtures/java-app");
-const AGENT = "-javaagent:target/agent/opentelemetry-javaagent.jar";
-const EXTENSION = "-Dotel.javaagent.extensions=target/agent/health-sampler.jar";
+// The agent cases give the verify tool start.java_agent, as a real plan
+// does: the tool gets the agent from Maven Central and attaches it.
+const EXTENSION = "target/agent/health-sampler.jar";
+// The instrumentation version the fixture pom pins (the matrix passes others).
+export const FIXTURE_OTEL_VERSION = /<opentelemetry-instrumentation\.version>([^<]+)</.exec(
+  readFileSync(join(APP, "pom.xml"), "utf-8"),
+)![1];
 const JAVA = process.env.JAVA_HOME ? `${process.env.JAVA_HOME}/bin/java` : "java";
 
 export interface Case {
@@ -17,7 +22,9 @@ export interface Case {
   what: string;
   env?: Record<string, string>; // run configuration of this case
   jvm?: string; // extra JVM flags
-  agent?: boolean; // run the agent build with the Java agent (and jvm for the extension)
+  agent?: boolean; // run with start.java_agent
+  extensions?: string[]; // agent extensions, relative to the app dir
+  jar?: string; // the app jar; default fixture-app-agent.jar with the agent, else fixture-app.jar
   mustFail: string[]; // exactly the required checks that must fail; empty means the run must PASS
 }
 
@@ -55,7 +62,7 @@ export const CASES: Case[] = [
     mustFail: ["metric.fixture.items.rejected"],
   },
   // The same app and contract with the OpenTelemetry Java agent instead of the starter.
-  { name: "agent-good", what: "meets the contract with the Java agent", agent: true, jvm: EXTENSION, mustFail: [] },
+  { name: "agent-good", what: "meets the contract with the Java agent", agent: true, extensions: [EXTENSION], mustFail: [] },
   {
     name: "agent-no-extension",
     what: "the Java agent runs without the health sampler extension",
@@ -66,21 +73,29 @@ export const CASES: Case[] = [
     name: "agent-no-zero-init",
     what: "with the Java agent, the alerting counter is not recorded at startup",
     agent: true,
-    jvm: EXTENSION,
+    extensions: [EXTENSION],
     env: { FIXTURE_FAULT: "no-zero-init" },
     mustFail: ["metric.fixture.items.rejected"],
+  },
+  {
+    name: "agent-and-starter",
+    what: "the plan says the Java agent, but the build also has the Spring Boot starter",
+    agent: true,
+    extensions: [EXTENSION],
+    jar: "fixture-app.jar",
+    mustFail: ["identity.instrumentation"],
   },
 ];
 
 // appDir holds target/fixture-app.jar, target/fixture-app-agent.jar and
 // target/agent/ (the agent jar and the sampler extension).
-export function planFor(c: Case, appDir: string = APP): VerifyPlan {
+export function planFor(c: Case, appDir: string = APP, otelVersion: string = FIXTURE_OTEL_VERSION): VerifyPlan {
+  const jar = c.jar ?? (c.agent ? "fixture-app-agent.jar" : "fixture-app.jar");
   return {
     service: { name: "fixture-app", namespace: "fixture" },
     start: {
-      command: c.agent
-        ? `"${JAVA}" ${AGENT} ${c.jvm ?? ""} -jar target/fixture-app-agent.jar`
-        : `"${JAVA}" ${c.jvm ?? ""} -jar target/fixture-app.jar`,
+      command: `"${JAVA}" ${c.jvm ?? ""} -jar target/${jar}`,
+      ...(c.agent ? { java_agent: { version: otelVersion, extensions: c.extensions ?? [] } } : {}),
       cwd: appDir,
       env: {
         OTEL_SERVICE_NAME: "fixture-app",
@@ -123,12 +138,12 @@ export function planFor(c: Case, appDir: string = APP): VerifyPlan {
 export async function runCase(
   c: Case,
   dir: string,
-  opts: { appDir?: string; collectorVersion?: string } = {},
+  opts: { appDir?: string; collectorVersion?: string; otelVersion?: string } = {},
 ): Promise<{ problems: string[]; failed: string[] }> {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const planPath = join(dir, "plan.json");
-  writeFileSync(planPath, `${JSON.stringify(planFor(c, opts.appDir), null, 2)}\n`);
+  writeFileSync(planPath, `${JSON.stringify(planFor(c, opts.appDir, opts.otelVersion), null, 2)}\n`);
   const outPath = join(dir, "evidence.json");
   try {
     const flags = ["--plan", planPath, "--out", outPath];

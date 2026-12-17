@@ -3,6 +3,22 @@
 Each release says what changed and why. Most changes came from a real
 AI-DLC run that found a gap.
 
+## 0.2.12 (17 Dec 2026)
+
+- The verify plan has `start.java_agent` for the Java agent path: the agent
+  version that the run configuration pins, and the agent extension jars
+  the build makes. The tool gets that agent version from Maven Central,
+  checks its SHA-256, caches it and attaches it with `JAVA_TOOL_OPTIONS`.
+  Why: a service that gets the agent only inside its image (an `ADD` line
+  in the Dockerfile) has no agent jar for a local verification run.
+- New check `identity.instrumentation` on the agent path: all telemetry
+  must come from the agent (`telemetry.distro.name`) at the pinned version.
+  It fails when the agent did not attach, or when the Spring Boot starter
+  sends as well. New negative case: agent-and-starter.
+- Code Generation: build the agent extension jar in the project's own
+  build, with its SDK dependencies compile-only, and give the agent
+  version and the extension path in the Telemetry section.
+
 ## 0.2.11 (17 Dec 2026)
 
 - Step 5b of NFR Requirements and the README give the AWS Well-Architected

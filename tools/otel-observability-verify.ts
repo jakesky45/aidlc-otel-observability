@@ -5,7 +5,10 @@
 //   1. gets the fixture collector (the core `otelcol` distribution, pinned
 //      version, checked against its published SHA-256)
 //   2. starts it with a fixed config: an OTLP receiver in, the file exporter out
-//   3. starts the service with the standard OTEL_* variables pointing at it
+//   3. starts the service with the standard OTEL_* variables pointing at it;
+//      for the Java agent path, it also gets the pinned agent version from
+//      Maven Central (checked against its SHA-256) and attaches it with
+//      JAVA_TOOL_OPTIONS
 //   4. sends one request for each journey in the verify plan
 //   5. stops both, reads what the collector captured, and checks it against
 //      the plan (service identity, entry spans, metrics, log correlation)
@@ -18,7 +21,7 @@
 //
 // Self-contained: no import of AI-DLC's own libraries, because a plugin tool
 // ships on its own. Needs only Bun, `tar` and network access for the first
-// download (the collector is cached after that).
+// download (the collector and the agent are cached after that).
 //
 // Usage:
 //   bun otel-observability-verify.ts --plan <verify-plan.json> --out <evidence.json>
@@ -31,7 +34,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-export const PLUGIN_VERSION = "0.2.11";
+export const PLUGIN_VERSION = "0.2.12";
 // The fixture collector version. Move it on with plugin releases, after the
 // tests pass on the new version.
 export const PINNED_COLLECTOR_VERSION = "0.167.0";
@@ -64,6 +67,11 @@ export interface VerifyPlan {
     base_url: string; // for example http://127.0.0.1:18080
     ready_path: string; // for example /actuator/health/readiness
     ready_timeout_seconds?: number;
+    // The Java agent path: the agent version that the run configuration pins
+    // (for example in the Dockerfile) and the agent extensions the build
+    // makes (paths relative to cwd). The tool attaches them; the command
+    // must not carry its own -javaagent.
+    java_agent?: { version: string; extensions?: string[] };
   };
   journeys: Journey[];
   metrics?: string[]; // metric names that must be exported: only those the journeys exercise
@@ -84,6 +92,7 @@ export interface Evidence {
   version: 1;
   plugin_version: string;
   collector: { distribution: "otelcol"; version: string; sha256: string };
+  java_agent?: { version: string; sha256: string; extensions: string[] };
   started_at: string;
   pass: boolean;
   findings_count: number;
@@ -157,6 +166,8 @@ export function parseCaptured(jsonl: string): Captured {
 // ------------------------------------------------------------------ checks
 
 const SERVER = 2;
+// telemetry.distro.name that the OpenTelemetry Java agent sets.
+export const JAVA_AGENT_DISTRO = "opentelemetry-java-instrumentation";
 
 export function evaluate(plan: VerifyPlan, cap: Captured, statuses: Record<string, number>): Check[] {
   const checks: Check[] = [];
@@ -170,6 +181,22 @@ export function evaluate(plan: VerifyPlan, cap: Captured, statuses: Record<strin
     pass: cap.resources.length > 0 && names.length === 1 && names[0] === plan.service.name,
     detail: cap.resources.length === 0 ? "no telemetry arrived" : `found ${names.join(", ")}`,
   });
+  // The Java agent path: every resource must come from the agent, at the
+  // pinned version. This fails when the agent did not attach, or when a
+  // second instrumentation (for example the Spring Boot starter) sends too.
+  const agent = plan.start.java_agent;
+  if (agent) {
+    const distros = [
+      ...new Set(cap.resources.map((r) => `${r["telemetry.distro.name"] ?? "(none)"} ${r["telemetry.distro.version"] ?? "(none)"}`)),
+    ];
+    const want = `${JAVA_AGENT_DISTRO} ${agent.version}`;
+    checks.push({
+      id: "identity.instrumentation",
+      required: true,
+      pass: cap.resources.length > 0 && distros.length === 1 && distros[0] === want,
+      detail: cap.resources.length === 0 ? "no telemetry arrived" : `expected ${want}, found ${distros.join(", ")}`,
+    });
+  }
   if (plan.service.namespace) {
     const ns = [...new Set(cap.resources.map((r) => r["service.namespace"] ?? "(none)"))];
     checks.push({
@@ -330,6 +357,44 @@ async function ensureCollector(version: string, cacheDir: string): Promise<{ bin
   return { bin, sha256: actual };
 }
 
+// ------------------------------------------------------ the Java agent
+
+const MAVEN_CENTRAL = "https://repo1.maven.org/maven2";
+
+export function javaAgentUrl(version: string): string {
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`java_agent.version must be a release such as 2.34.0, got "${version}"`);
+  return `${MAVEN_CENTRAL}/io/opentelemetry/javaagent/opentelemetry-javaagent/${version}/opentelemetry-javaagent-${version}.jar`;
+}
+
+async function ensureJavaAgent(version: string, cacheDir: string): Promise<{ jar: string; sha256: string }> {
+  const url = javaAgentUrl(version);
+  const dir = join(cacheDir, `opentelemetry-javaagent-${version}`);
+  const jar = join(dir, "opentelemetry-javaagent.jar");
+  const shaFile = join(dir, "opentelemetry-javaagent.jar.sha256");
+  if (existsSync(jar) && existsSync(shaFile)) return { jar, sha256: readFileSync(shaFile, "utf-8").trim() };
+
+  mkdirSync(dir, { recursive: true });
+  const shaRes = await fetch(`${url}.sha256`);
+  if (!shaRes.ok) throw new Error(`cannot download the Java agent ${version} checksum: HTTP ${shaRes.status}`);
+  const expected = (await shaRes.text()).trim().split(/\s+/)[0].toLowerCase();
+  const jarRes = await fetch(url);
+  if (!jarRes.ok) throw new Error(`cannot download the Java agent ${version}: HTTP ${jarRes.status}`);
+  const bytes = Buffer.from(await jarRes.arrayBuffer());
+  const actual = createHash("sha256").update(bytes).digest("hex");
+  if (actual !== expected) throw new Error(`Java agent ${version}: SHA-256 mismatch (expected ${expected}, got ${actual})`);
+  writeFileSync(jar, bytes);
+  writeFileSync(shaFile, `${actual}\n`);
+  return { jar, sha256: actual };
+}
+
+// JAVA_TOOL_OPTIONS reaches every JVM the command starts, whatever form the
+// command has (java -jar, a start script, mvn spring-boot:run).
+export function javaToolOptions(agentJar: string, extensions: string[], existing?: string): string {
+  const parts = [existing?.trim(), `-javaagent:${agentJar}`];
+  if (extensions.length > 0) parts.push(`-Dotel.javaagent.extensions=${extensions.join(",")}`);
+  return parts.filter(Boolean).join(" ");
+}
+
 // ------------------------------------------------------------------ helpers
 
 function freePort(): Promise<number> {
@@ -469,12 +534,26 @@ export async function main(argv: string[]): Promise<number> {
     stderr: Bun.file(join(workDir, "collector.log")),
   });
   let svc: ChildProcess | undefined;
+  let javaAgent: Evidence["java_agent"];
   const statuses: Record<string, number> = {};
   try {
     // The OTLP/HTTP receiver answers 405 to a GET: any answer means it is up.
     await waitFor(async () => (await fetch(`http://127.0.0.1:${port}/v1/traces`)).status > 0, 20_000, "the fixture collector");
 
     const cwd = plan.start.cwd ? resolve(dirname(planPath), plan.start.cwd) : dirname(planPath);
+    const agentEnv: Record<string, string> = {};
+    if (plan.start.java_agent) {
+      if (/-javaagent:/.test(plan.start.command)) {
+        throw new Error("start.command carries its own -javaagent: remove it, start.java_agent attaches the agent");
+      }
+      const extensions = (plan.start.java_agent.extensions ?? []).map((e) => resolve(cwd, e));
+      for (const e of extensions) {
+        if (!existsSync(e)) throw new Error(`agent extension ${e} does not exist: build it first`);
+      }
+      const got = await ensureJavaAgent(plan.start.java_agent.version, flags.cacheDir);
+      javaAgent = { version: plan.start.java_agent.version, sha256: got.sha256, extensions };
+      agentEnv.JAVA_TOOL_OPTIONS = javaToolOptions(got.jar, extensions, plan.start.env?.JAVA_TOOL_OPTIONS ?? process.env.JAVA_TOOL_OPTIONS);
+    }
     const base = plan.start.base_url.replace(/\/$/, "");
     // Another process on the service's address would answer in its place.
     const taken = await fetch(base + plan.start.ready_path).then(
@@ -488,6 +567,7 @@ export async function main(argv: string[]): Promise<number> {
       {
         ...process.env,
         ...plan.start.env,
+        ...agentEnv,
         // The Telemetry Interface: standard variables only.
         OTEL_SDK_DISABLED: "false",
         OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${port}`,
@@ -553,6 +633,7 @@ export async function main(argv: string[]): Promise<number> {
     version: 1,
     plugin_version: PLUGIN_VERSION,
     collector: { distribution: "otelcol", version: flags.version, sha256: collector.sha256 },
+    ...(javaAgent ? { java_agent: javaAgent } : {}),
     started_at,
     pass: failed.length === 0,
     findings_count: failed.length,
