@@ -78,6 +78,11 @@ memory/templates/otel-observability-verification.md
 tests/verify.test.ts                             # unit tests (no collector needed)
 ```
 
+## Supported AI-DLC versions
+
+AI-DLC 2.12.0 or later (`core@>=2.12.0` in the manifest). CI tests each
+push and each night against the latest AI-DLC release and the one before it.
+
 ## Build and test
 
 You need [Bun](https://bun.sh) and a local build of AI-DLC

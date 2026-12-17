@@ -3,6 +3,12 @@
 Each release says what changed and why. Most changes came from a real
 AI-DLC run that found a gap.
 
+## 0.2.9 (17 Dec 2026)
+
+- The manifest requires AI-DLC 2.12.0 or later (`core@>=2.12.0`). Why:
+  AI-DLC 2.11.5 ignores `memory/templates/`, so the contract and
+  verification templates do not arm the required-sections sensor there.
+
 ## 0.2.8 (17 Dec 2026)
 
 - The verify tool starts the service in a process group of its own and
