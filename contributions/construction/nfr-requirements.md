@@ -23,11 +23,14 @@ Do this step for each unit of work of kind `service`. Skip it for other kinds.
 
 Write `otel-observability-contract.md` to the same per-unit record dir as
 `observability-requirements.md`. Use the `otel-observability-contract`
-template. The contract is the single source for the telemetry of this
+template, at `aidlc/spaces/<active-space>/memory/templates/otel-observability-contract.md`. The contract is the single source for the telemetry of this
 service: Code Generation instruments the code from it.
 
 1. **Service Identity.** Give the OpenTelemetry resource attributes:
-   `service.name` (lowercase, hyphenated, from the unit name),
+   `service.name` (for a service that already exists, its current name, for
+   example from `spring.application.name`, the image name or the run
+   configuration, so that its telemetry history continues; for a new
+   service, lowercase and hyphenated, from the unit name),
    `service.namespace` (the system or product name) and
    `deployment.environment.name` (supplied at run time, not in code).
    Well-Architected: FND03-BP01.
@@ -48,7 +51,11 @@ service: Code Generation instruments the code from it.
    a caller does that must work, for example "place an order". Give each
    journey an id (`J1`, `J2`), a name, the entry point (HTTP route, message
    topic or scheduled job) and the stories it covers. Keep the list short:
-   three to five journeys for a typical service.
+   three to five journeys for a typical service. When the requirements keep
+   a path out of traces (for example a health probe that the platform calls
+   every few seconds), list it as a journey too and mark it **not traced**:
+   Code Generation drops its spans with a sampler, and Observability
+   Verification checks that no span arrives for it.
 4. **Signals.** For each journey, list what the service must emit:
    - the entry span, named by the semantic conventions: for HTTP,
      `{method} {route}`, for example `POST /orders`

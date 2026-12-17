@@ -20,9 +20,9 @@
 
 ## Journeys
 
-| Id | Journey | Entry point | Stories |
-| --- | --- | --- | --- |
-| J1 | | | |
+| Id | Journey | Entry point | Stories | Traced |
+| --- | --- | --- | --- | --- |
+| J1 | | | | yes |
 
 ## Signals
 

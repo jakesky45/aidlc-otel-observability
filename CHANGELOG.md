@@ -3,6 +3,22 @@
 Each release says what changed and why. Most changes came from a real
 AI-DLC run that found a gap.
 
+## 0.2.13 (17 Dec 2026)
+
+Found by the room-booking run (brownfield, feature scope) at NFR
+Requirements:
+
+- For a service that already exists, `service.name` is its current name
+  (for example `spring.application.name`), not the unit name. Why: the unit
+  name (`u1-booking-cancellation`) would break the telemetry history of the
+  existing `room-booking` service.
+- A path that the requirements keep out of traces (a health probe) is a
+  journey of its own, marked **not traced**, with a Traced column in the
+  contract template. Why: Code Generation and Observability Verification
+  act on such a journey, but Step 5b did not say to list it.
+- Step 5b gives the path of the contract template. Why: the run looked for
+  it under `.claude/` first.
+
 ## 0.2.12 (17 Dec 2026)
 
 - The verify plan has `start.java_agent` for the Java agent path: the agent
