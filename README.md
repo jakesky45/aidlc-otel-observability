@@ -7,9 +7,9 @@ commit. Java first.
 This plugin follows the idea in
 [RFC #3343](https://github.com/awslabs/aidlc-workflows/issues/3343):
 observability is a contract that a person confirms, and the later stages build
-from it. Version 0.1 does only the first part.
+from it.
 
-## What it does (0.1)
+## What it does
 
 1. **NFR Requirements** writes `otel-observability-contract.md` for each
    service unit. The contract gives the service identity, the user journeys,
@@ -29,13 +29,36 @@ from it. Version 0.1 does only the first part.
    - unit tests for the manual spans and metrics, with
      `opentelemetry-sdk-testing`
 
+3. **Observability Verification** (a new stage, after Build and Test) runs
+   the built service against a fixture collector and proves the contract:
+   the service identity, the entry span of each journey, the declared
+   metrics, and trace ids on log records. It writes
+   `otel-observability-evidence.json`. The advisory sensor
+   `otel-contract-signals` reports each failed check; a team can make it a
+   gate.
+
 Core AI-DLC does not do step 2 today: `code-generation` does not read
 `observability-design`. This plugin adds that input.
 
 The contract names no vendor and no backend. It states only the interface
 the service gives to the platform. The real collector belongs to the
 platform and is not a requirement of the service. Verification (planned for
-0.2) uses a collector that this plugin supplies as a test fixture.
+uses a collector that this plugin supplies as a test fixture.
+
+## The fixture collector
+
+The verify tool uses the core `otelcol` distribution at a pinned version
+(`PINNED_COLLECTOR_VERSION` in `tools/otel-observability-verify.ts`, now
+0.167.0). It downloads the release for your OS and CPU once, checks it
+against the published SHA-256, and keeps it in
+`~/.cache/aidlc-otel-observability/`. The config is fixed: an OTLP/HTTP
+receiver on a free local port, and the file exporter writing JSON. The
+service gets the standard `OTEL_*` variables, so the check tests only the
+Telemetry Interface.
+
+This collector is not the platform's collector and is not a requirement of
+the service. Move the pinned version on with a plugin release, after the
+tests pass on it.
 
 ## Layout
 
@@ -43,7 +66,13 @@ platform and is not a requirement of the service. Verification (planned for
 .aidlc-plugin/plugin.json                        # manifest
 contributions/construction/nfr-requirements.md   # Step 5b: write the contract
 contributions/construction/code-generation.md    # Step 1b: read it; Step 4b: instrument
+stages/construction/otel-observability-verify.md # the verification stage
+sensors/aidlc-otel-contract-signals.md           # advisory sensor manifest
+tools/otel-observability-verify.ts               # fixture collector + checks
+tools/aidlc-sensor-otel-contract-signals.ts      # the sensor script
 memory/templates/otel-observability-contract.md  # the contract's sections
+memory/templates/otel-observability-verification.md
+tests/verify.test.ts                             # unit tests (no collector needed)
 ```
 
 ## Build and test
@@ -53,6 +82,7 @@ You need [Bun](https://bun.sh) and a local build of AI-DLC
 tools directory, for example `../aidlc-workflows/dist/claude/.claude/tools`.
 
 ```bash
+bun test tests/
 bun $TOOLS/aidlc-plugin-validate.ts .
 bun $TOOLS/aidlc-plugin-build.ts . claude
 bun $TOOLS/aidlc-plugin-test.ts . --install <project-with-aidlc> --harness claude
@@ -63,7 +93,7 @@ the project.
 
 ## Not done yet
 
-- A sensor that checks the generated code against the contract.
 - Dashboards and alarms made from the contract at Observability Setup.
-- A sandbox check that the running service emits the declared signals.
+- Other runners (a container, a microVM, Lambda). The tool runs the service
+  as a local process today.
 - Languages other than Java, tested.

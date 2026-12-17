@@ -1,0 +1,156 @@
+---
+slug: otel-observability-verify
+number: 3.65
+name: Observability Verification
+plugin: otel-observability
+phase: construction
+execution: CONDITIONAL
+condition: Execute once after build-and-test when at least one unit of work has an otel-observability-contract. Skip when no unit has one.
+lead_agent: aidlc-quality-agent
+support_agents: []
+mode: inline
+produces:
+  - otel-observability-verification
+consumes:
+  - artifact: otel-observability-contract
+    required: false
+  - artifact: code-summary
+    required: false
+  - artifact: build-and-test-summary
+    required: false
+requires_stage:
+  - build-and-test
+sensors:
+  - required-sections
+  - otel-contract-signals
+scopes:
+  - enterprise
+  - feature
+  - mvp
+  - classic
+  - workshop
+ars:
+  targets: [ve]
+  cost: 2
+inputs: The otel-observability-contract of each service unit, the code summary (run settings), and the built application
+outputs: otel-observability-verification.md, otel-observability-evidence.json, otel-observability-verify-plan.json (under this stage's record dir, engine-resolved)
+---
+
+# Observability Verification
+
+MANDATORY: Follow stage-protocol.md for approval gates, question format, and completion messages.
+
+Runs the built service against the plugin's fixture collector and proves
+that it meets its observability contract: the service identity, the entry
+span of each journey, the declared metrics, and trace ids on log records.
+
+The fixture collector is a test fixture of this plugin (the core `otelcol`
+distribution at a pinned version, checked against its published SHA-256).
+It is not the platform's collector. This stage checks only the service's
+Telemetry Interface: OTLP to the endpoint in `OTEL_EXPORTER_OTLP_ENDPOINT`.
+
+## Steps
+
+### Step 1: Load Prior Context
+
+For each unit of work that has `otel-observability-contract.md` (under
+`<record>/construction/{unit-name}/nfr-requirements/`), read the contract and
+the unit's `code-summary.md` (its Telemetry section gives the run settings).
+Read the build-and-test summary to find the built artefact and its start
+command.
+
+### Step 2: Write the Verify Plan
+
+Write `otel-observability-verify-plan.json` to this stage's record dir. One
+plan covers one service. For several services, write one plan each, named
+`otel-observability-verify-plan-<service>.json`.
+
+```json
+{
+  "service": { "name": "<service.name from the contract>", "namespace": "<service.namespace>" },
+  "start": {
+    "command": "<the command that starts the built service>",
+    "cwd": "<the workspace root, absolute>",
+    "env": { "OTEL_SERVICE_NAME": "...", "OTEL_RESOURCE_ATTRIBUTES": "...", "SERVER_PORT": "<a free port>" },
+    "base_url": "http://127.0.0.1:<that port>",
+    "ready_path": "<the readiness path>"
+  },
+  "journeys": [
+    { "id": "J1", "name": "...", "request": { "method": "POST", "path": "/orders", "body": {} },
+      "expect": { "span_name": "POST /orders", "status": 201 } }
+  ],
+  "metrics": ["http.server.request.duration"],
+  "logs": { "require_trace_id": true }
+}
+```
+
+Rules:
+- Put in `start.env` only the settings the run configuration gives the
+  service (for example `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`). The
+  tool sets the OTLP endpoint, the protocol and the exporters itself.
+- Add one journey for each journey in the contract that the built code
+  has. Use one valid request, from the functional design and the contract
+  summary. `expect.span_name` is the entry span name from the contract.
+- For a journey the contract says is not traced (for example health
+  probes), use `"expect": { "no_span_path_prefix": "<path prefix>" }`.
+- `metrics` lists every metric the contract names that the built code has,
+  and always `http.server.request.duration` for an HTTP service.
+- Never weaken an expectation to make a check pass.
+
+### Step 3: Run the Verification
+
+Run, from the workspace root:
+
+`bun {{HARNESS_DIR}}/tools/otel-observability-verify.ts --plan <record dir>/otel-observability-verify-plan.json --out <record dir>/otel-observability-evidence.json`
+
+The first run downloads the fixture collector (about 45 MB) to
+`~/.cache/aidlc-otel-observability/`. The tool prints one line for each
+check and writes the evidence file. Its logs and the captured telemetry are
+in `otel-observability-verify-run/` beside the evidence.
+
+If the tool cannot run (no network for the first download, the service does
+not start, a port is in use), say why and stop. Do not report a pass.
+
+### Step 4: Write the Verification Report
+
+Write `otel-observability-verification.md` to this stage's record dir, with
+these sections:
+
+- `## Result`: PASS or FAIL, and the number of failed required checks.
+- `## Fixture Collector`: distribution, version and SHA-256 from the evidence.
+- `## Checks`: each check, its result and its detail, grouped by journey,
+  then metrics, then service identity, then logs.
+- `## Gaps`: each failed or not-observed check, what it means, and the
+  stage that should fix it (usually Code Generation). Do not change the code
+  in this stage.
+
+### Step 5: Open the Approval Gate
+
+Run `{{INVOKE}} engine orchestrate report --stage otel-observability-verify --result awaiting-approval`.
+
+### Step 6: Present Completion & Request Approval
+
+Completion emoji: :satellite:
+Review path: this stage's engine-resolved record dir.
+Standard 2-option approval (Approve / Request Changes).
+STOP for the human response. Report Approve with
+`--result approved --user-input '<exact choice>'`; report
+Request Changes with `--result rejected --user-input '<feedback>'`, revise the
+artifacts, then report `--result revised` before re-presenting.
+
+## Sensors
+
+`required-sections` checks the report's sections. `otel-contract-signals`
+(advisory) reads `otel-observability-evidence.json` and reports each failed
+required check. A team can make it a gate.
+
+## Learn
+
+While running this stage, record observations in the engine-created
+`<record>/<phase>/<stage>/memory.md`. Treat it as an output-only target:
+never read, probe, create, or initialize it. Follow the active harness's
+diary-write discipline when inserting entries under Interpretations,
+Deviations, Tradeoffs, and Open questions, each with an ISO 8601 timestamp.
+
+Stage files are immutable framework artefacts — the ritual writes into the
+harness, not into this file.

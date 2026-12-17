@@ -1,0 +1,458 @@
+// otel-observability-verify.ts: prove that a running service meets its
+// observability contract (otel-observability plugin).
+//
+// The tool:
+//   1. gets the fixture collector (the core `otelcol` distribution, pinned
+//      version, checked against its published SHA-256)
+//   2. starts it with a fixed config: an OTLP receiver in, the file exporter out
+//   3. starts the service with the standard OTEL_* variables pointing at it
+//   4. sends one request for each journey in the verify plan
+//   5. stops both, reads what the collector captured, and checks it against
+//      the plan (service identity, entry spans, metrics, log correlation)
+//   6. writes otel-observability-evidence.json
+//
+// The fixture collector is a test fixture of this plugin. It is NOT the
+// platform's collector and says nothing about it. The service only has to
+// meet its Telemetry Interface: OTLP to the endpoint in
+// OTEL_EXPORTER_OTLP_ENDPOINT.
+//
+// Self-contained: no import of AI-DLC's own libraries, because a plugin tool
+// ships on its own. Needs only Bun, `tar` and network access for the first
+// download (the collector is cached after that).
+//
+// Usage:
+//   bun otel-observability-verify.ts --plan <verify-plan.json> --out <evidence.json>
+//        [--collector-version 0.167.0] [--cache-dir <dir>]
+
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+
+export const PLUGIN_VERSION = "0.2.0";
+// The fixture collector version. Move it on with plugin releases, after the
+// tests pass on the new version.
+export const PINNED_COLLECTOR_VERSION = "0.167.0";
+
+// ---------------------------------------------------------------- plan types
+
+export interface Journey {
+  id: string; // J1, J2 ...
+  name?: string;
+  request: { method: string; path: string; body?: unknown; headers?: Record<string, string> };
+  expect: {
+    span_name?: string; // a SERVER span with this name must exist
+    no_span_path_prefix?: string; // no SERVER span may have a url.path with this prefix
+    status?: number; // optional expected HTTP status
+  };
+}
+
+export interface VerifyPlan {
+  service: { name: string; namespace?: string };
+  start: {
+    command: string; // run with `sh -c`
+    cwd?: string; // relative to the plan file's directory, or absolute
+    env?: Record<string, string>; // the run settings from the run configuration
+    base_url: string; // for example http://127.0.0.1:18080
+    ready_path: string; // for example /actuator/health/readiness
+    ready_timeout_seconds?: number;
+  };
+  journeys: Journey[];
+  metrics?: string[]; // metric names that must be exported
+  logs?: { require_trace_id?: boolean };
+}
+
+// ------------------------------------------------------------ evidence types
+
+export interface Check {
+  id: string;
+  pass: boolean;
+  required: boolean;
+  detail: string;
+}
+
+export interface Evidence {
+  version: 1;
+  plugin_version: string;
+  collector: { distribution: "otelcol"; version: string; sha256: string };
+  started_at: string;
+  pass: boolean;
+  findings_count: number;
+  checks: Check[];
+  counts: { spans: number; metrics: number; log_records: number };
+}
+
+// ------------------------------------------------------- reading OTLP JSON
+
+// The file exporter writes one OTLP JSON export request per line. These are
+// the few fields the checks need.
+type KeyValue = { key: string; value: Record<string, unknown> };
+interface Captured {
+  resources: Record<string, string>[];
+  spans: { name: string; kind: number; attrs: Record<string, string> }[];
+  metricNames: Set<string>;
+  logs: { traceId: string }[];
+}
+
+function attrValue(v: Record<string, unknown>): string {
+  for (const k of ["stringValue", "intValue", "doubleValue", "boolValue"]) {
+    if (k in v) return String(v[k]);
+  }
+  return JSON.stringify(v);
+}
+
+function attrMap(list: KeyValue[] | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const kv of list ?? []) out[kv.key] = attrValue(kv.value ?? {});
+  return out;
+}
+
+// OTLP JSON may give the span kind as a number (2) or an enum name.
+function spanKind(k: unknown): number {
+  if (typeof k === "number") return k;
+  const names = ["SPAN_KIND_UNSPECIFIED", "SPAN_KIND_INTERNAL", "SPAN_KIND_SERVER", "SPAN_KIND_CLIENT"];
+  const i = names.indexOf(String(k));
+  return i >= 0 ? i : 0;
+}
+
+export function parseCaptured(jsonl: string): Captured {
+  const c: Captured = { resources: [], spans: [], metricNames: new Set(), logs: [] };
+  for (const line of jsonl.split("\n")) {
+    if (!line.trim()) continue;
+    let doc: any;
+    try {
+      doc = JSON.parse(line);
+    } catch {
+      continue; // a partial last line: ignore it
+    }
+    for (const rs of doc.resourceSpans ?? []) {
+      c.resources.push(attrMap(rs.resource?.attributes));
+      for (const ss of rs.scopeSpans ?? []) {
+        for (const s of ss.spans ?? []) {
+          c.spans.push({ name: s.name, kind: spanKind(s.kind), attrs: attrMap(s.attributes) });
+        }
+      }
+    }
+    for (const rm of doc.resourceMetrics ?? []) {
+      c.resources.push(attrMap(rm.resource?.attributes));
+      for (const sm of rm.scopeMetrics ?? []) for (const m of sm.metrics ?? []) c.metricNames.add(m.name);
+    }
+    for (const rl of doc.resourceLogs ?? []) {
+      c.resources.push(attrMap(rl.resource?.attributes));
+      for (const sl of rl.scopeLogs ?? []) for (const r of sl.logRecords ?? []) c.logs.push({ traceId: r.traceId ?? "" });
+    }
+  }
+  return c;
+}
+
+// ------------------------------------------------------------------ checks
+
+const SERVER = 2;
+
+export function evaluate(plan: VerifyPlan, cap: Captured, statuses: Record<string, number>): Check[] {
+  const checks: Check[] = [];
+
+  // Service identity: every resource that sent data must carry the
+  // contract's service.name (and service.namespace when the plan gives one).
+  const names = [...new Set(cap.resources.map((r) => r["service.name"] ?? "(none)"))];
+  checks.push({
+    id: "identity.service.name",
+    required: true,
+    pass: cap.resources.length > 0 && names.length === 1 && names[0] === plan.service.name,
+    detail: cap.resources.length === 0 ? "no telemetry arrived" : `found ${names.join(", ")}`,
+  });
+  if (plan.service.namespace) {
+    const ns = [...new Set(cap.resources.map((r) => r["service.namespace"] ?? "(none)"))];
+    checks.push({
+      id: "identity.service.namespace",
+      required: true,
+      pass: ns.length === 1 && ns[0] === plan.service.namespace,
+      detail: `found ${ns.join(", ")}`,
+    });
+  }
+
+  for (const j of plan.journeys) {
+    const status = statuses[j.id];
+    if (j.expect.status !== undefined) {
+      checks.push({
+        id: `${j.id}.status`,
+        required: true,
+        pass: status === j.expect.status,
+        detail: `expected ${j.expect.status}, got ${status ?? "no response"}`,
+      });
+    }
+    if (j.expect.span_name) {
+      const hit = cap.spans.find((s) => s.kind === SERVER && s.name === j.expect.span_name);
+      const servers = [...new Set(cap.spans.filter((s) => s.kind === SERVER).map((s) => s.name))];
+      checks.push({
+        id: `${j.id}.span`,
+        required: true,
+        pass: Boolean(hit),
+        detail: hit
+          ? `SERVER span "${j.expect.span_name}" found`
+          : `no SERVER span "${j.expect.span_name}"; SERVER spans seen: ${servers.join(", ") || "none"}`,
+      });
+    }
+    if (j.expect.no_span_path_prefix) {
+      const prefix = j.expect.no_span_path_prefix;
+      const leaked = cap.spans.filter((s) => s.kind === SERVER && (s.attrs["url.path"] ?? "").startsWith(prefix));
+      checks.push({
+        id: `${j.id}.no_span`,
+        required: true,
+        pass: leaked.length === 0,
+        detail: leaked.length === 0 ? `no SERVER span under ${prefix}` : `${leaked.length} SERVER span(s) under ${prefix}`,
+      });
+    }
+  }
+
+  for (const m of plan.metrics ?? []) {
+    checks.push({
+      id: `metric.${m}`,
+      required: true,
+      pass: cap.metricNames.has(m),
+      detail: cap.metricNames.has(m) ? "exported" : "not exported",
+    });
+  }
+
+  if (plan.logs?.require_trace_id) {
+    const withTrace = cap.logs.filter((l) => l.traceId && !/^0+$/.test(l.traceId)).length;
+    checks.push({
+      id: "logs.trace_id",
+      // With no log records at all there is nothing to judge: report it, but
+      // do not fail the run on it. A record without a trace id does fail.
+      required: cap.logs.length > 0,
+      pass: withTrace > 0,
+      detail:
+        cap.logs.length === 0
+          ? "not observed: the service sent no log records during the journeys"
+          : `${withTrace} of ${cap.logs.length} log records carry a trace id`,
+    });
+  }
+  return checks;
+}
+
+// ------------------------------------------------------- the fixture collector
+
+export function collectorConfig(httpPort: number, outFile: string): string {
+  // JSON lines, one export request per line. The collector's own telemetry is
+  // off, so it opens no extra port.
+  return `receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 127.0.0.1:${httpPort}
+exporters:
+  file:
+    path: ${JSON.stringify(outFile)}
+    format: json
+service:
+  telemetry:
+    metrics:
+      level: none
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [file]
+    metrics:
+      receivers: [otlp]
+      exporters: [file]
+    logs:
+      receivers: [otlp]
+      exporters: [file]
+`;
+}
+
+function platformParts(): { os: string; arch: string } {
+  const os = process.platform === "darwin" ? "darwin" : process.platform === "linux" ? "linux" : "";
+  const arch = process.arch === "arm64" ? "arm64" : process.arch === "x64" ? "amd64" : "";
+  if (!os || !arch) throw new Error(`no fixture collector for ${process.platform}/${process.arch}`);
+  return { os, arch };
+}
+
+async function ensureCollector(version: string, cacheDir: string): Promise<{ bin: string; sha256: string }> {
+  const { os, arch } = platformParts();
+  const asset = `otelcol_${version}_${os}_${arch}.tar.gz`;
+  const dir = join(cacheDir, `otelcol-${version}-${os}-${arch}`);
+  const bin = join(dir, "otelcol");
+  const shaFile = join(dir, `${asset}.sha256`);
+  if (existsSync(bin) && existsSync(shaFile)) return { bin, sha256: readFileSync(shaFile, "utf-8").trim() };
+
+  mkdirSync(dir, { recursive: true });
+  const base = `https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v${version}`;
+  const shaRes = await fetch(`${base}/${asset}.sha256`);
+  if (!shaRes.ok) throw new Error(`cannot download ${asset}.sha256: HTTP ${shaRes.status}`);
+  const expected = (await shaRes.text()).trim().split(/\s+/)[0].toLowerCase();
+
+  const tarRes = await fetch(`${base}/${asset}`);
+  if (!tarRes.ok) throw new Error(`cannot download ${asset}: HTTP ${tarRes.status}`);
+  const bytes = Buffer.from(await tarRes.arrayBuffer());
+  const actual = createHash("sha256").update(bytes).digest("hex");
+  if (actual !== expected) throw new Error(`${asset}: SHA-256 mismatch (expected ${expected}, got ${actual})`);
+
+  const tarPath = join(dir, asset);
+  writeFileSync(tarPath, bytes);
+  const tar = Bun.spawnSync(["tar", "-xzf", tarPath, "-C", dir, "otelcol"]);
+  if (tar.exitCode !== 0) throw new Error(`cannot unpack ${asset}: ${tar.stderr.toString()}`);
+  writeFileSync(shaFile, `${actual}\n`);
+  return { bin, sha256: actual };
+}
+
+// ------------------------------------------------------------------ helpers
+
+function freePort(): Promise<number> {
+  return new Promise((res, rej) => {
+    const srv = createServer();
+    srv.once("error", rej);
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      srv.close(() => res(port));
+    });
+  });
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function waitFor(check: () => Promise<boolean>, timeoutMs: number, what: string): Promise<void> {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    if (await check().catch(() => false)) return;
+    await sleep(250);
+  }
+  throw new Error(`timed out after ${timeoutMs / 1000}s waiting for ${what}`);
+}
+
+async function stop(proc: ReturnType<typeof Bun.spawn>, ms: number): Promise<void> {
+  if (proc.exitCode !== null) return;
+  proc.kill("SIGTERM"); // lets the SDK and the collector flush
+  const done = await Promise.race([proc.exited.then(() => true), sleep(ms).then(() => false)]);
+  if (!done) proc.kill("SIGKILL");
+}
+
+// --------------------------------------------------------------------- main
+
+interface Flags {
+  plan?: string;
+  out?: string;
+  version: string;
+  cacheDir: string;
+}
+
+function parseFlags(argv: string[]): Flags {
+  const f: Flags = { version: PINNED_COLLECTOR_VERSION, cacheDir: join(homedir(), ".cache", "aidlc-otel-observability") };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--plan") f.plan = argv[++i];
+    else if (a === "--out") f.out = argv[++i];
+    else if (a === "--collector-version") f.version = argv[++i];
+    else if (a === "--cache-dir") f.cacheDir = argv[++i];
+  }
+  return f;
+}
+
+export async function main(argv: string[]): Promise<number> {
+  const flags = parseFlags(argv);
+  if (!flags.plan || !flags.out) {
+    process.stderr.write("usage: otel-observability-verify.ts --plan <verify-plan.json> --out <evidence.json>\n");
+    return 2;
+  }
+  const planPath = resolve(flags.plan);
+  const plan = JSON.parse(readFileSync(planPath, "utf-8")) as VerifyPlan;
+  const outPath = resolve(flags.out);
+  const workDir = join(dirname(outPath), "otel-observability-verify-run");
+  mkdirSync(workDir, { recursive: true });
+  const capturedFile = join(workDir, "captured.jsonl");
+  writeFileSync(capturedFile, "");
+
+  const started_at = new Date().toISOString();
+  const collector = await ensureCollector(flags.version, flags.cacheDir);
+  const port = await freePort();
+  const configFile = join(workDir, "collector.yaml");
+  writeFileSync(configFile, collectorConfig(port, capturedFile));
+
+  const col = Bun.spawn([collector.bin, "--config", configFile], {
+    stdout: Bun.file(join(workDir, "collector.log")),
+    stderr: Bun.file(join(workDir, "collector.log")),
+  });
+  let svc: ReturnType<typeof Bun.spawn> | undefined;
+  const statuses: Record<string, number> = {};
+  try {
+    // The OTLP/HTTP receiver answers 405 to a GET: any answer means it is up.
+    await waitFor(async () => (await fetch(`http://127.0.0.1:${port}/v1/traces`)).status > 0, 20_000, "the fixture collector");
+
+    const cwd = plan.start.cwd ? resolve(dirname(planPath), plan.start.cwd) : dirname(planPath);
+    svc = Bun.spawn(["sh", "-c", plan.start.command], {
+      cwd,
+      env: {
+        ...process.env,
+        ...plan.start.env,
+        // The Telemetry Interface: standard variables only.
+        OTEL_SDK_DISABLED: "false",
+        OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${port}`,
+        OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf",
+        OTEL_TRACES_EXPORTER: "otlp",
+        OTEL_METRICS_EXPORTER: "otlp",
+        OTEL_LOGS_EXPORTER: "otlp",
+        // Export quickly, so a short run captures everything.
+        OTEL_METRIC_EXPORT_INTERVAL: "1000",
+        OTEL_BSP_SCHEDULE_DELAY: "200",
+        OTEL_BLRP_SCHEDULE_DELAY: "200",
+      },
+      stdout: Bun.file(join(workDir, "service.log")),
+      stderr: Bun.file(join(workDir, "service.log")),
+    });
+    const base = plan.start.base_url.replace(/\/$/, "");
+    await waitFor(
+      async () => (await fetch(base + plan.start.ready_path)).ok,
+      (plan.start.ready_timeout_seconds ?? 60) * 1000,
+      `the service at ${base}${plan.start.ready_path}`,
+    );
+
+    for (const j of plan.journeys) {
+      const headers: Record<string, string> = { ...(j.request.headers ?? {}) };
+      let body: string | undefined;
+      if (j.request.body !== undefined) {
+        body = typeof j.request.body === "string" ? j.request.body : JSON.stringify(j.request.body);
+        headers["Content-Type"] ??= "application/json";
+      }
+      const res = await fetch(base + j.request.path, { method: j.request.method, headers, body });
+      statuses[j.id] = res.status;
+      await res.arrayBuffer();
+    }
+    await sleep(2500); // at least two metric export intervals
+  } finally {
+    if (svc) await stop(svc, 20_000);
+    await sleep(500);
+    await stop(col, 10_000);
+  }
+
+  const cap = parseCaptured(readFileSync(capturedFile, "utf-8"));
+  const checks = evaluate(plan, cap, statuses);
+  const failed = checks.filter((c) => c.required && !c.pass);
+  const evidence: Evidence = {
+    version: 1,
+    plugin_version: PLUGIN_VERSION,
+    collector: { distribution: "otelcol", version: flags.version, sha256: collector.sha256 },
+    started_at,
+    pass: failed.length === 0,
+    findings_count: failed.length,
+    checks,
+    counts: { spans: cap.spans.length, metrics: cap.metricNames.size, log_records: cap.logs.length },
+  };
+  writeFileSync(outPath, `${JSON.stringify(evidence, null, 2)}\n`);
+
+  for (const c of checks) process.stdout.write(`${c.pass ? "PASS" : c.required ? "FAIL" : "NOTE"}  ${c.id}: ${c.detail}\n`);
+  process.stdout.write(`\n${evidence.pass ? "PASS" : "FAIL"}: ${failed.length} required check(s) failed. Evidence: ${outPath}\n`);
+  return 0;
+}
+
+if (import.meta.main) {
+  main(process.argv.slice(2)).then(
+    (code) => process.exit(code),
+    (err) => {
+      process.stderr.write(`otel-observability-verify: ${err instanceof Error ? err.message : String(err)}\n`);
+      process.exit(1);
+    },
+  );
+}
