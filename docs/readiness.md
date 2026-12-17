@@ -167,9 +167,8 @@ without the plugin for a measured figure.
   CHANGELOG.
 - Done in 0.2.11: Well-Architected references for the contract sections
   (Step 5b and the README), checked against the current Framework pages.
-- A last check for employer content.
-- The employer's open-source policy is checked before the repository is
-  made public.
+- A last scan for names, accounts and internal URLs from other work
+  before the repository is made public.
 
 ## 8. Maintainer fit
 
