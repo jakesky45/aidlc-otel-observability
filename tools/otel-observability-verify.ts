@@ -24,13 +24,14 @@
 //   bun otel-observability-verify.ts --plan <verify-plan.json> --out <evidence.json>
 //        [--collector-version 0.167.0] [--cache-dir <dir>]
 
+import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-export const PLUGIN_VERSION = "0.2.7";
+export const PLUGIN_VERSION = "0.2.8";
 // The fixture collector version. Move it on with plugin releases, after the
 // tests pass on the new version.
 export const PINNED_COLLECTOR_VERSION = "0.167.0";
@@ -368,6 +369,35 @@ async function stop(proc: ReturnType<typeof Bun.spawn>, ms: number): Promise<voi
   if (!done) proc.kill("SIGKILL");
 }
 
+// The service runs as `sh -c <command>` in a process group of its own, and
+// is stopped by signalling the whole group. Signalling only `sh` is not
+// enough: some shells (dash, the Linux /bin/sh) keep running as the parent,
+// so the signal stops `sh` and the service keeps running.
+export function startService(command: string, cwd: string, env: NodeJS.ProcessEnv, logFile: string): ChildProcess {
+  const log = openSync(logFile, "a");
+  try {
+    return spawn("sh", ["-c", command], { cwd, env, detached: true, stdio: ["ignore", log, log] });
+  } finally {
+    closeSync(log);
+  }
+}
+
+export async function stopService(proc: ChildProcess, ms: number): Promise<void> {
+  if (proc.exitCode !== null || proc.signalCode !== null || !proc.pid) return;
+  const exited = new Promise<boolean>((res) => proc.once("exit", () => res(true)));
+  const signal = (sig: NodeJS.Signals) => {
+    try {
+      process.kill(-proc.pid!, sig); // the whole group
+    } catch {
+      // the group is gone
+    }
+  };
+  signal("SIGTERM"); // lets the SDK flush
+  const done = await Promise.race([exited, sleep(ms).then(() => false)]);
+  if (!done) signal("SIGKILL");
+  await sleep(200);
+}
+
 // ------------------------------------------------------- journey chaining
 
 export function pick(obj: unknown, path: string): unknown {
@@ -438,16 +468,24 @@ export async function main(argv: string[]): Promise<number> {
     stdout: Bun.file(join(workDir, "collector.log")),
     stderr: Bun.file(join(workDir, "collector.log")),
   });
-  let svc: ReturnType<typeof Bun.spawn> | undefined;
+  let svc: ChildProcess | undefined;
   const statuses: Record<string, number> = {};
   try {
     // The OTLP/HTTP receiver answers 405 to a GET: any answer means it is up.
     await waitFor(async () => (await fetch(`http://127.0.0.1:${port}/v1/traces`)).status > 0, 20_000, "the fixture collector");
 
     const cwd = plan.start.cwd ? resolve(dirname(planPath), plan.start.cwd) : dirname(planPath);
-    svc = Bun.spawn(["sh", "-c", plan.start.command], {
+    const base = plan.start.base_url.replace(/\/$/, "");
+    // Another process on the service's address would answer in its place.
+    const taken = await fetch(base + plan.start.ready_path).then(
+      () => true,
+      () => false,
+    );
+    if (taken) throw new Error(`something already answers at ${base}: stop it, then run the verification again`);
+    svc = startService(
+      plan.start.command,
       cwd,
-      env: {
+      {
         ...process.env,
         ...plan.start.env,
         // The Telemetry Interface: standard variables only.
@@ -462,10 +500,8 @@ export async function main(argv: string[]): Promise<number> {
         OTEL_BSP_SCHEDULE_DELAY: "200",
         OTEL_BLRP_SCHEDULE_DELAY: "200",
       },
-      stdout: Bun.file(join(workDir, "service.log")),
-      stderr: Bun.file(join(workDir, "service.log")),
-    });
-    const base = plan.start.base_url.replace(/\/$/, "");
+      join(workDir, "service.log"),
+    );
     await waitFor(
       async () => (await fetch(base + plan.start.ready_path)).ok,
       (plan.start.ready_timeout_seconds ?? 60) * 1000,
@@ -505,7 +541,7 @@ export async function main(argv: string[]): Promise<number> {
     }
     await sleep(2500); // at least two metric export intervals
   } finally {
-    if (svc) await stop(svc, 20_000);
+    if (svc) await stopService(svc, 20_000);
     await sleep(500);
     await stop(col, 10_000);
   }

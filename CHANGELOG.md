@@ -3,6 +3,17 @@
 Each release says what changed and why. Most changes came from a real
 AI-DLC run that found a gap.
 
+## 0.2.8 (17 Dec 2026)
+
+- The verify tool starts the service in a process group of its own and
+  stops the whole group. Why: on Linux, `sh` (dash) stays as the parent of
+  the service, so signalling `sh` left the service running; the next
+  verification then talked to the old service. Found by the first CI run.
+- The verify tool stops with a clear error when something already answers
+  at the service's address.
+- CI: `.github/workflows/ci.yml` (AI-DLC 2.12.0 and 2.11.5, the negative
+  test on Linux).
+
 ## 0.2.7 (17 Dec 2026)
 
 - NFR Design and Code Generation: the build's tests do not build an OTLP
