@@ -60,6 +60,32 @@ This collector is not the platform's collector and is not a requirement of
 the service. Move the pinned version on with a plugin release, after the
 tests pass on it.
 
+## Well-Architected references
+
+Each contract section follows best practices of the AWS Well-Architected
+Framework. The IDs are from the current Framework (checked 17 Dec 2026).
+Step 5b of NFR Requirements gives the same IDs.
+
+- Service Identity:
+  - [FND03-BP01 Define observability standards and policies](https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd03-bp01.html)
+- Telemetry Interface:
+  - [FND03-BP01 Define observability standards and policies](https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd03-bp01.html)
+  - [FND03-BP02 Establish central, cross-account observability capabilities](https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd03-bp02.html)
+- Signals: spans:
+  - [OPS01-BP01 Develop application telemetry](https://docs.aws.amazon.com/wellarchitected/latest/framework/ops01-bp01.html)
+  - [OPS01-BP03 Develop dependency telemetry](https://docs.aws.amazon.com/wellarchitected/latest/framework/ops01-bp03.html)
+  - [OPS01-BP04 Develop distributed tracing](https://docs.aws.amazon.com/wellarchitected/latest/framework/ops01-bp04.html)
+- Signals: metrics and traces:
+  - [REL06-BP02 Define and calculate metrics](https://docs.aws.amazon.com/wellarchitected/latest/framework/rel06-bp02.html)
+  - [REL06-BP07 Monitor end-to-end tracing of requests through your system](https://docs.aws.amazon.com/wellarchitected/latest/framework/rel06-bp07.html)
+- Signals: alerting metrics:
+  - [OPS06-BP01 Create actionable alerts](https://docs.aws.amazon.com/wellarchitected/latest/framework/ops06-bp01.html)
+  - [REL06-BP03 Send notifications with real-time processing and alarming](https://docs.aws.amazon.com/wellarchitected/latest/framework/rel06-bp03.html)
+- Service Level Indicators:
+  - [OPS02-BP01 Develop key performance indicators](https://docs.aws.amazon.com/wellarchitected/latest/framework/ops02-bp01.html)
+  - [PERF01-BP03 Derive and establish KPIs that validate adherence to your performance requirements](https://docs.aws.amazon.com/wellarchitected/latest/framework/perf01-bp03.html)
+  - [REL11-BP07 Architect your product to meet availability targets and uptime service level agreements (SLAs)](https://docs.aws.amazon.com/wellarchitected/latest/framework/rel11-bp07.html)
+
 ## Layout
 
 ```text

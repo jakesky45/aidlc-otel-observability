@@ -3,6 +3,14 @@
 Each release says what changed and why. Most changes came from a real
 AI-DLC run that found a gap.
 
+## 0.2.11 (17 Dec 2026)
+
+- Step 5b of NFR Requirements and the README give the AWS Well-Architected
+  best practices that each contract section follows. Why: a reviewer can
+  check the contract against a public standard. The IDs are from the
+  current Framework; OPS04 is now safe deployment, so the telemetry
+  practices are OPS01, OPS02, OPS06, REL06, REL11, PERF01 and FND03.
+
 ## 0.2.10 (17 Dec 2026)
 
 - The contract says for each journey whether it writes a log line on its

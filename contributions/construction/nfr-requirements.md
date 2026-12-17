@@ -30,6 +30,7 @@ service: Code Generation instruments the code from it.
    `service.name` (lowercase, hyphenated, from the unit name),
    `service.namespace` (the system or product name) and
    `deployment.environment.name` (supplied at run time, not in code).
+   Well-Architected: FND03-BP01.
 2. **Telemetry Interface.** State how the service gives its telemetry to
    the platform. This is an interface, not a collector configuration:
    - protocol OTLP, `http/protobuf` unless the platform asks for `grpc`
@@ -41,6 +42,7 @@ service: Code Generation instruments the code from it.
      change it with `OTEL_TRACES_SAMPLER` without a code change
    Do not describe the collector, its version, its processors or the backend.
    The platform owns the collector. It is not a requirement of this service.
+   Well-Architected: FND03-BP01, FND03-BP02.
 3. **Journeys.** Find the user journeys from the user stories, the
    requirements and the functional design. A journey is one thing a user or
    a caller does that must work, for example "place an order". Give each
@@ -66,6 +68,9 @@ service: Code Generation instruments the code from it.
    `orders.create.rejected`, alerting, `reason=store_full`). The service
    must export an alerting counter from startup, at 0, so that the alarm
    sees 0 and not missing data.
+   Well-Architected: OPS01-BP01, OPS01-BP03 and OPS01-BP04 (spans),
+   REL06-BP02 and REL06-BP07 (metrics and traces), OPS06-BP01 and
+   REL06-BP03 (alerting metrics).
 5. **Service Level Indicators.** For each journey, give a RED baseline:
    availability (successful requests divided by all requests) and latency
    (p95 duration), both from the entry point's duration metric. Use a target
@@ -73,6 +78,7 @@ service: Code Generation instruments the code from it.
    intent or the requirements) and name where it came from. Only when no
    earlier stage set one, propose a starting target, for example 99.5% and
    500 ms. Mark each target as **proposed**.
+   Well-Architected: OPS02-BP01, PERF01-BP03, REL11-BP07.
 
 Present the journeys and the proposed targets to the person in the same
 summary as the other NFR artifacts. The person confirms or changes them.

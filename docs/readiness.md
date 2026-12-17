@@ -165,8 +165,8 @@ without the plugin for a measured figure.
 
 - Done in 0.2.7: a LICENSE file (MIT No Attribution, as AI-DLC) and a
   CHANGELOG.
-- Well-Architected references in the contract sections, checked against
-  the AWS documentation.
+- Done in 0.2.11: Well-Architected references for the contract sections
+  (Step 5b and the README), checked against the current Framework pages.
 - A last check for employer content.
 - The employer's open-source policy is checked before the repository is
   made public.
