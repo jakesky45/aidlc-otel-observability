@@ -65,6 +65,7 @@ tests pass on it.
 ```text
 .aidlc-plugin/plugin.json                        # manifest
 contributions/construction/nfr-requirements.md   # Step 5b: write the contract
+contributions/construction/nfr-design.md         # Step 1b: who tests the telemetry
 contributions/construction/infrastructure-design.md # Step 5b: mark alerting metrics
 contributions/construction/code-generation.md    # Step 1b: read it; Step 4b: instrument
 contributions/construction/build-and-test.md     # Step 1b: OTLP targets go to verification

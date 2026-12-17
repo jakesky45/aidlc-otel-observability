@@ -102,6 +102,11 @@ When the contract exists, also include these rules in the delegation prompt:
 - Test the manual instrumentation in unit tests: use
   `opentelemetry-sdk-testing` (`OpenTelemetryExtension` for JUnit 5) and pass
   its `OpenTelemetry` instance to the code.
+- Do not build an OTLP receiver, a stand-in collector or a collector
+  container in the test suite. Observability Verification checks the real
+  OTLP export against its fixture collector. To test behaviour when the
+  collector is down or comes back, give the SDK a test exporter that fails
+  and then recovers.
 - With the **Spring Boot starter**, also add one integration test for each
   journey that the unit builds. Start the application with an in-memory span
   exporter, call the entry point, and assert that a server span with the

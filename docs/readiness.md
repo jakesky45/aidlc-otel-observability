@@ -131,7 +131,8 @@ Evidence: (not yet)
 
 ## 7. Publication
 
-- A LICENSE file (Apache-2.0, as upstream) and a CHANGELOG.
+- Done in 0.2.7: a LICENSE file (MIT No Attribution, as AI-DLC) and a
+  CHANGELOG.
 - Well-Architected references in the contract sections, checked against
   the AWS documentation.
 - A last check for employer content.

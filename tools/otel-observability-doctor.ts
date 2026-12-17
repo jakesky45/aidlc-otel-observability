@@ -39,7 +39,7 @@ installed("tools/aidlc-sensor-otel-contract-signals.ts");
 installed("tools/otel-observability-verify.ts");
 
 // The core stages this plugin adds a step to.
-export const TARGETS = ["nfr-requirements", "infrastructure-design", "code-generation", "build-and-test"];
+export const TARGETS = ["nfr-requirements", "nfr-design", "infrastructure-design", "code-generation", "build-and-test"];
 
 // The plugin's steps in a composed stage, and whether each is before the
 // stage's Completion Handoff. Exported for the tests.

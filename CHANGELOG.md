@@ -1,0 +1,86 @@
+# Changelog
+
+Each release says what changed and why. Most changes came from a real
+AI-DLC run that found a gap.
+
+## 0.2.7 (17 Dec 2026)
+
+- NFR Design and Code Generation: the build's tests do not build an OTLP
+  receiver or a stand-in collector. Observability Verification owns each
+  criterion that needs real OTLP export. The build tests collector failure
+  with a test exporter that fails and then recovers. Why: in the stock-api
+  run, NFR Design proposed a stand-in receiver in the test suite, which
+  repeats the verify stage with a weaker stand-in.
+- The doctor check and the placement test cover NFR Design.
+- LICENSE (MIT No Attribution, as AI-DLC) and this changelog.
+
+## 0.2.6 (17 Dec 2026)
+
+- Code Generation: a journey that the contract marks not traced is left out
+  of traces with one sampler class, installed with `addSamplerCustomizer`: a
+  bean with the Spring Boot starter, an agent extension with the Java agent.
+  Why: the Java agent has no setting that excludes a URL path, and the rule
+  was missing.
+- Negative test: three Java agent cases. Placement test: each plugin step
+  lands before its stage's Completion Handoff. Doctor check: 14 rows in
+  `/aidlc --doctor`. Version matrix runner.
+
+## 0.2.5 (17 Dec 2026)
+
+- Negative end-to-end test: a fixture app with five faults; each fault must
+  fail its own checks. Why: to prove that the checks catch faults.
+- The verify tool stops at once when the service exits before it is ready.
+  Why: the first negative run waited for the full timeout.
+- `docs/readiness.md`.
+
+## 0.2.4 (17 Dec 2026)
+
+- Build and Test records OTLP-export targets as owned by Observability
+  Verification (verdict N/A) while that stage is ahead; the verify report
+  closes them in a Targets section. Why: in the orders-api run, Build and
+  Test marked them Unverified.
+
+## 0.2.3 (17 Dec 2026)
+
+- Infrastructure Design marks the metrics that alarms and SLOs use as
+  alerting in the contract. Why: NFR Requirements writes the contract before
+  the alarms exist.
+
+## 0.2.2 (17 Dec 2026)
+
+- A counter that the contract marks alerting is recorded at 0 at startup and
+  always verified. Why: a counter on an untaken error path was never
+  exported, so its alarm had no data.
+
+## 0.2.1 (17 Dec 2026)
+
+- Verify plan: per-journey log correlation, journey chaining (a value from
+  one response in a later request) and optional metrics. Why: lessons from
+  the first real verify run.
+
+## 0.2.0 (17 Dec 2026)
+
+- The Observability Verification stage: runs the built service against a
+  pinned fixture collector (core `otelcol`, SHA-256 checked) and checks the
+  contract. An advisory sensor reads its evidence.
+
+## 0.1.3 (16 Dec 2026)
+
+- With the Spring Boot starter, an integration test per journey proves the
+  entry span.
+
+## 0.1.2 (16 Dec 2026)
+
+- Java instrumentation follows the design's choice: the Java agent by
+  default, the Spring Boot starter for a named reason.
+
+## 0.1.1 (16 Dec 2026)
+
+- The contract describes a Telemetry Interface, not a collector. RED metrics
+  come from `http.server.request.duration`. Manual instrumentation is
+  testable with an injected `OpenTelemetry`.
+
+## 0.1 (16 Dec 2026)
+
+- NFR Requirements writes an observability contract for each service unit.
+  Code Generation instruments the code to it. Java first.
