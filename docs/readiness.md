@@ -110,6 +110,12 @@ AI-DLC 2.11.5 composes the plugin but ignores `memory/templates/`, so the
 contract and verification templates do not arm the required-sections
 sensor there. The plugin works fully from 2.12.0.
 
+Since 0.2.9 the manifest has the floor `core@>=2.12.0`. CI run 50148108261:
+AI-DLC 2.11.5 still composed the plugin, so 2.11.5 does not apply the floor
+(it predates the range check, or `plugin test` does not apply ranges). CI
+now tests supported releases only: 2.12.0 until the next stable release,
+then the latest and the one before it.
+
 - [x] Step 4 done.
 
 ## 5. Compatibility with AI-DLC and the collector

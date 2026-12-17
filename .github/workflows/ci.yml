@@ -2,8 +2,8 @@
 #
 # Job "plugin": the checks that AI-DLC's authoring guide asks a plugin
 # repository to run (docs/harness-engineering/10-authoring-a-plugin.md, "In
-# your plugin's repository"), against two AI-DLC releases: the latest stable
-# and the one before it. Then this repository's own tests, composed into the
+# your plugin's repository"), against the supported AI-DLC releases: the
+# latest stable and the one before it, at or above the manifest's floor. Then this repository's own tests, composed into the
 # same scratch install.
 #
 # Job "negative": the verify tool on the fixture app, starter and Java agent,
@@ -34,7 +34,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        aidlc: ["2.12.0", "2.11.5"]
+        # The supported AI-DLC releases: the latest stable and the one before
+        # it, both at or above the manifest's floor (core@>=2.12.0). Add each
+        # new stable release here and drop the oldest.
+        aidlc: ["2.12.0"]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
