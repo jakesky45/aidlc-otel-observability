@@ -77,9 +77,13 @@ plan covers one service. For several services, write one plan each, named
   },
   "journeys": [
     { "id": "J1", "name": "...", "request": { "method": "POST", "path": "/orders", "body": {} },
-      "expect": { "span_name": "POST /orders", "status": 201 } }
+      "capture": { "order_id": "id" },
+      "expect": { "span_name": "POST /orders", "status": 201, "log_correlated": true } },
+    { "id": "J2", "name": "...", "request": { "method": "GET", "path": "/orders/{{order_id}}" },
+      "expect": { "span_name": "GET /orders/{id}", "status": 200, "log_correlated": true } }
   ],
   "metrics": ["http.server.request.duration"],
+  "metrics_optional": [],
   "logs": { "require_trace_id": true }
 }
 ```
@@ -91,10 +95,21 @@ Rules:
 - Add one journey for each journey in the contract that the built code
   has. Use one valid request, from the functional design and the contract
   summary. `expect.span_name` is the entry span name from the contract.
+- Make each journey a real success. When a request needs a value from an
+  earlier response (for example the id of the order J1 created), capture it
+  with `"capture": { "<name>": "<dot path>" }` and use `{{<name>}}` in the
+  later `path` or `body`. Order the journeys so that each capture comes first.
+- When the contract says the journey's logs carry `trace_id`, set
+  `"log_correlated": true`. The check then needs a log record with the trace
+  id of that journey's own span, not just any trace id.
 - For a journey the contract says is not traced (for example health
   probes), use `"expect": { "no_span_path_prefix": "<path prefix>" }`.
-- `metrics` lists every metric the contract names that the built code has,
-  and always `http.server.request.duration` for an HTTP service.
+- `metrics` lists the metrics that the journeys exercise, and always
+  `http.server.request.duration` for an HTTP service. An OpenTelemetry
+  counter is exported only after its first measurement, so a metric that
+  changes only on a path no journey takes (for example a "store full"
+  rejection counter) goes in `metrics_optional`. It is then reported, not
+  failed. Do not add code to the service only to make a metric appear.
 - Never weaken an expectation to make a check pass.
 
 ### Step 3: Run the Verification

@@ -1,7 +1,7 @@
 // Unit tests for the verify tool's checks. They use captured OTLP JSON lines
 // shaped like the collector's file exporter output, so they need no collector.
 import { describe, expect, test } from "bun:test";
-import { collectorConfig, evaluate, parseCaptured, type VerifyPlan } from "../tools/otel-observability-verify.ts";
+import { collectorConfig, evaluate, fill, parseCaptured, pick, type VerifyPlan } from "../tools/otel-observability-verify.ts";
 
 const res = (name: string, ns = "orders") => ({
   attributes: [
@@ -12,7 +12,7 @@ const res = (name: string, ns = "orders") => ({
 
 const line = (o: unknown) => JSON.stringify(o);
 
-const traces = (name: string, spans: { name: string; kind: number | string; path: string }[]) =>
+const traces = (name: string, spans: { name: string; kind: number | string; path: string; traceId?: string }[]) =>
   line({
     resourceSpans: [
       {
@@ -22,6 +22,7 @@ const traces = (name: string, spans: { name: string; kind: number | string; path
             spans: spans.map((s) => ({
               name: s.name,
               kind: s.kind,
+              traceId: s.traceId ?? "",
               attributes: [{ key: "url.path", value: { stringValue: s.path } }],
             })),
           },
@@ -119,6 +120,42 @@ describe("evaluate", () => {
   test("a partial last line is ignored", () => {
     const cap = parseCaptured(`${metrics("orders-api", ["orders.store.size"])}\n{"resourceSpans":[`);
     expect(cap.metricNames.has("orders.store.size")).toBe(true);
+  });
+});
+
+describe("lessons from the first real run (0.2.1)", () => {
+  const T1 = "5dab87bb549b0bbd642c12ba208d50d1";
+  const T2 = "2e5c05c6e1b74221cdb46af05085fc5b";
+  const corr: VerifyPlan = {
+    ...plan,
+    journeys: [{ id: "J1", request: { method: "POST", path: "/orders" }, expect: { span_name: "POST /orders", log_correlated: true } }],
+    metrics: [],
+    logs: undefined,
+  };
+
+  test("log correlation passes only when a log record carries the journey's own trace id", () => {
+    const good = parseCaptured([traces("orders-api", [{ name: "POST /orders", kind: 2, path: "/orders", traceId: T1 }]), logs("orders-api", [T1])].join("\n"));
+    expect(evaluate(corr, good, {}).find((c) => c.id === "J1.log_correlated")?.pass).toBe(true);
+    // A log line from some other trace does not count.
+    const other = parseCaptured([traces("orders-api", [{ name: "POST /orders", kind: 2, path: "/orders", traceId: T1 }]), logs("orders-api", [T2])].join("\n"));
+    expect(evaluate(corr, other, {}).find((c) => c.id === "J1.log_correlated")?.pass).toBe(false);
+  });
+
+  test("an optional metric that is absent is reported, never failed", () => {
+    const p: VerifyPlan = { ...plan, journeys: [], logs: undefined, metrics: [], metrics_optional: ["orders.create.rejected"] };
+    const c = evaluate(p, parseCaptured(metrics("orders-api", ["orders.store.size"])), {}).find((x) => x.id === "metric.orders.create.rejected");
+    expect(c).toMatchObject({ pass: false, required: false });
+  });
+
+  test("a later journey can use a value captured from an earlier response", () => {
+    const vars = { order_id: String(pick({ id: "43978107-e8b9", status: "CREATED" }, "id")) };
+    expect(fill("/orders/{{order_id}}", vars)).toBe("/orders/43978107-e8b9");
+    expect(fill({ ref: "{{order_id}}", n: 2 }, vars)).toEqual({ ref: "43978107-e8b9", n: 2 });
+    expect(pick({ a: { b: 7 } }, "a.b")).toBe(7);
+  });
+
+  test("an uncaptured name is an error, not an empty string", () => {
+    expect(() => fill("/orders/{{missing}}", {})).toThrow("{{missing}}");
   });
 });
 

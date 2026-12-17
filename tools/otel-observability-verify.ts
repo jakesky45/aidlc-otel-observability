@@ -30,7 +30,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-export const PLUGIN_VERSION = "0.2.0";
+export const PLUGIN_VERSION = "0.2.1";
 // The fixture collector version. Move it on with plugin releases, after the
 // tests pass on the new version.
 export const PINNED_COLLECTOR_VERSION = "0.167.0";
@@ -40,11 +40,17 @@ export const PINNED_COLLECTOR_VERSION = "0.167.0";
 export interface Journey {
   id: string; // J1, J2 ...
   name?: string;
+  // `path` and string values in `body` may use {{name}} for a value captured
+  // from an earlier journey's response.
   request: { method: string; path: string; body?: unknown; headers?: Record<string, string> };
+  // Values to keep from this journey's JSON response, for later journeys:
+  // name -> dot path, for example { "order_id": "id" }.
+  capture?: Record<string, string>;
   expect: {
     span_name?: string; // a SERVER span with this name must exist
     no_span_path_prefix?: string; // no SERVER span may have a url.path with this prefix
     status?: number; // optional expected HTTP status
+    log_correlated?: boolean; // a log record must carry the trace id of this journey's span
   };
 }
 
@@ -59,7 +65,8 @@ export interface VerifyPlan {
     ready_timeout_seconds?: number;
   };
   journeys: Journey[];
-  metrics?: string[]; // metric names that must be exported
+  metrics?: string[]; // metric names that must be exported: only those the journeys exercise
+  metrics_optional?: string[]; // reported when absent, never failed (for example error-path counters)
   logs?: { require_trace_id?: boolean };
 }
 
@@ -90,7 +97,7 @@ export interface Evidence {
 type KeyValue = { key: string; value: Record<string, unknown> };
 interface Captured {
   resources: Record<string, string>[];
-  spans: { name: string; kind: number; attrs: Record<string, string> }[];
+  spans: { name: string; kind: number; traceId: string; attrs: Record<string, string> }[];
   metricNames: Set<string>;
   logs: { traceId: string }[];
 }
@@ -130,7 +137,7 @@ export function parseCaptured(jsonl: string): Captured {
       c.resources.push(attrMap(rs.resource?.attributes));
       for (const ss of rs.scopeSpans ?? []) {
         for (const s of ss.spans ?? []) {
-          c.spans.push({ name: s.name, kind: spanKind(s.kind), attrs: attrMap(s.attributes) });
+          c.spans.push({ name: s.name, kind: spanKind(s.kind), traceId: s.traceId ?? "", attrs: attrMap(s.attributes) });
         }
       }
     }
@@ -194,6 +201,21 @@ export function evaluate(plan: VerifyPlan, cap: Captured, statuses: Record<strin
           : `no SERVER span "${j.expect.span_name}"; SERVER spans seen: ${servers.join(", ") || "none"}`,
       });
     }
+    if (j.expect.log_correlated && j.expect.span_name) {
+      const traceIds = new Set(cap.spans.filter((s) => s.kind === SERVER && s.name === j.expect.span_name).map((s) => s.traceId));
+      const hits = cap.logs.filter((l) => l.traceId && traceIds.has(l.traceId)).length;
+      checks.push({
+        id: `${j.id}.log_correlated`,
+        required: true,
+        pass: hits > 0,
+        detail:
+          traceIds.size === 0
+            ? "no span to correlate with"
+            : hits > 0
+              ? `${hits} log record(s) carry the trace id of "${j.expect.span_name}"`
+              : `no log record carries the trace id of "${j.expect.span_name}"`,
+      });
+    }
     if (j.expect.no_span_path_prefix) {
       const prefix = j.expect.no_span_path_prefix;
       const leaked = cap.spans.filter((s) => s.kind === SERVER && (s.attrs["url.path"] ?? "").startsWith(prefix));
@@ -212,6 +234,15 @@ export function evaluate(plan: VerifyPlan, cap: Captured, statuses: Record<strin
       required: true,
       pass: cap.metricNames.has(m),
       detail: cap.metricNames.has(m) ? "exported" : "not exported",
+    });
+  }
+
+  for (const m of plan.metrics_optional ?? []) {
+    checks.push({
+      id: `metric.${m}`,
+      required: false,
+      pass: cap.metricNames.has(m),
+      detail: cap.metricNames.has(m) ? "exported" : "not exported (optional: no journey exercises it)",
     });
   }
 
@@ -330,6 +361,31 @@ async function stop(proc: ReturnType<typeof Bun.spawn>, ms: number): Promise<voi
   if (!done) proc.kill("SIGKILL");
 }
 
+// ------------------------------------------------------- journey chaining
+
+export function pick(obj: unknown, path: string): unknown {
+  let cur: unknown = obj;
+  for (const part of path.split(".")) {
+    if (cur === null || typeof cur !== "object") return undefined;
+    cur = (cur as Record<string, unknown>)[part];
+  }
+  return cur;
+}
+
+export function fill(value: unknown, vars: Record<string, string>): unknown {
+  if (typeof value === "string") {
+    return value.replace(/\{\{(\w+)\}\}/g, (m, name) => {
+      if (!(name in vars)) throw new Error(`{{${name}}} is not captured by an earlier journey`);
+      return vars[name];
+    });
+  }
+  if (Array.isArray(value)) return value.map((v) => fill(v, vars));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fill(v, vars)]));
+  }
+  return value;
+}
+
 // --------------------------------------------------------------------- main
 
 interface Flags {
@@ -409,16 +465,32 @@ export async function main(argv: string[]): Promise<number> {
       `the service at ${base}${plan.start.ready_path}`,
     );
 
+    const vars: Record<string, string> = {};
     for (const j of plan.journeys) {
       const headers: Record<string, string> = { ...(j.request.headers ?? {}) };
       let body: string | undefined;
       if (j.request.body !== undefined) {
-        body = typeof j.request.body === "string" ? j.request.body : JSON.stringify(j.request.body);
+        const filled = fill(j.request.body, vars);
+        body = typeof filled === "string" ? filled : JSON.stringify(filled);
         headers["Content-Type"] ??= "application/json";
       }
-      const res = await fetch(base + j.request.path, { method: j.request.method, headers, body });
+      const path = fill(j.request.path, vars) as string;
+      const res = await fetch(base + path, { method: j.request.method, headers, body });
       statuses[j.id] = res.status;
-      await res.arrayBuffer();
+      const text = await res.text();
+      if (j.capture) {
+        let json: unknown;
+        try {
+          json = JSON.parse(text);
+        } catch {
+          throw new Error(`${j.id}: capture needs a JSON response, got: ${text.slice(0, 80)}`);
+        }
+        for (const [name, path] of Object.entries(j.capture)) {
+          const v = pick(json, path);
+          if (v === undefined || v === null) throw new Error(`${j.id}: response has no "${path}" to capture as ${name}`);
+          vars[name] = String(v);
+        }
+      }
     }
     await sleep(2500); // at least two metric export intervals
   } finally {
