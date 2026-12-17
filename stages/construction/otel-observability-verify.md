@@ -100,9 +100,11 @@ Rules:
   earlier response (for example the id of the order J1 created), capture it
   with `"capture": { "<name>": "<dot path>" }` and use `{{<name>}}` in the
   later `path` or `body`. Order the journeys so that each capture comes first.
-- When the contract says the journey's logs carry `trace_id`, set
+- When the contract says the journey writes a log line, set
   `"log_correlated": true`. The check then needs a log record with the trace
-  id of that journey's own span, not just any trace id.
+  id of that journey's own span, not just any trace id. When the contract
+  says "none per call" (usual for a read or a probe), leave it out: the
+  service is right not to log there.
 - For a journey the contract says is not traced (for example health
   probes), use `"expect": { "no_span_path_prefix": "<path prefix>" }`.
 - `metrics` lists the metrics that the journeys exercise, and always

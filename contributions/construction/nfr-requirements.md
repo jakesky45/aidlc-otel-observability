@@ -55,7 +55,11 @@ service: Code Generation instruments the code from it.
      for HTTP, `http.server.request.duration`. Its count gives the rate and
      its `http.response.status_code` gives the errors. Do not ask for
      separate request or error counters.
-   - structured logs that carry `trace_id` and `span_id`
+   - logs: whether the journey writes a log line on its normal path, and if
+     it does, that the line is structured and carries `trace_id` and
+     `span_id`. A journey that changes state (create, reserve, release)
+     usually logs it. A read or a probe usually does not: write "none per
+     call". Do not ask for a log line only so that a check can see it.
    Add a business metric only when a story or a requirement asks for it.
    Mark each metric that an alarm, a dashboard or an SLO uses as
    **alerting**, and give the attributes the alarm reads (for example

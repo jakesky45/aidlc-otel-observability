@@ -3,6 +3,14 @@
 Each release says what changed and why. Most changes came from a real
 AI-DLC run that found a gap.
 
+## 0.2.10 (17 Dec 2026)
+
+- The contract says for each journey whether it writes a log line on its
+  normal path ("none per call" for a read or a probe), and the verify plan
+  checks log correlation only where it does. Why: in the stock-api run, the
+  plan required a correlated log line on the stock read, which correctly
+  logs nothing, so verification failed on a correct service.
+
 ## 0.2.9 (17 Dec 2026)
 
 - The manifest requires AI-DLC 2.12.0 or later (`core@>=2.12.0`). Why:
