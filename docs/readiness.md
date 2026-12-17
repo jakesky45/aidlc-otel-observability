@@ -94,7 +94,13 @@ A GitHub Actions workflow runs the unit tests, `aidlc-plugin-validate`,
 `aidlc-plugin-build`, `aidlc-plugin-test` and step 1's negative test on
 Linux.
 
-Evidence: (no workflow yet)
+Workflow: `.github/workflows/ci.yml`. Job `plugin` installs AI-DLC 2.12.0
+and 2.11.5 (signed releases, attestation checked), makes a scratch project
+with `aidlc config`, runs `aidlc plugin validate`, `test` and `build` as the
+authoring guide says, then `bun test tests/` on that install. Job `negative`
+runs the nine cases on Linux. It also runs nightly.
+
+Evidence: (no run yet)
 
 ## 5. Compatibility with AI-DLC and the collector
 

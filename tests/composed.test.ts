@@ -21,6 +21,13 @@ const PLUGIN_DIST = join(ROOT, "dist", "claude");
 const AIDLC_DIST = resolve(process.env.AIDLC_DIST ?? join(ROOT, "..", "aidlc-workflows", "dist", "claude"));
 const ready = existsSync(join(PLUGIN_DIST, "hooks", "compose.ts")) && existsSync(join(AIDLC_DIST, ".claude"));
 
+// In CI the setup must be there: a skipped test would hide a broken job.
+if (process.env.OTEL_PLUGIN_REQUIRE_COMPOSED && !ready) {
+  test("the AI-DLC install and the plugin build are present", () => {
+    expect({ aidlc: AIDLC_DIST, plugin: PLUGIN_DIST, ready }).toEqual({ aidlc: AIDLC_DIST, plugin: PLUGIN_DIST, ready: true });
+  });
+}
+
 describe.skipIf(!ready)("composed into AI-DLC", () => {
   let tmp = "";
   let project = "";
