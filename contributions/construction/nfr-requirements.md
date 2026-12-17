@@ -57,6 +57,11 @@ service: Code Generation instruments the code from it.
      separate request or error counters.
    - structured logs that carry `trace_id` and `span_id`
    Add a business metric only when a story or a requirement asks for it.
+   Mark each metric that an alarm, a dashboard or an SLO uses as
+   **alerting**, and give the attributes the alarm reads (for example
+   `orders.create.rejected`, alerting, `reason=store_full`). The service
+   must export an alerting counter from startup, at 0, so that the alarm
+   sees 0 and not missing data.
 5. **Service Level Indicators.** For each journey, give a RED baseline:
    availability (successful requests divided by all requests) and latency
    (p95 duration), both from the entry point's duration metric. Use a target

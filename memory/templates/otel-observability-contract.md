@@ -30,6 +30,7 @@
 
 - Spans: entry span (for example POST /orders), client spans
 - Metrics: http.server.request.duration (rate, errors, duration)
+- Alerting metrics (exported from startup, at 0): name, attributes, the alarm or SLO that uses it
 - Logs: JSON, with trace_id and span_id
 
 ## Service Level Indicators

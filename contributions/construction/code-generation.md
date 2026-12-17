@@ -73,6 +73,11 @@ When the contract exists, also include these rules in the delegation prompt:
     the injected instance. Follow the OpenTelemetry naming rules: lowercase,
     dot-separated, with a unit, for example `orders.created` with unit
     `{order}`.
+  - For each counter that the contract marks **alerting**, record `add(0)`
+    once at startup, with each attribute set that the alarm reads (for
+    example `reason=store_full`). An OpenTelemetry counter is exported only
+    after its first measurement; without the 0, the alarm sees missing data.
+    Do not do this for counters the contract does not mark alerting.
   - Log through SLF4J with Logback or Log4j 2, as JSON. Make sure each log
     line carries `trace_id` and `span_id`.
 - For other languages, use the OpenTelemetry SDK of that language and follow

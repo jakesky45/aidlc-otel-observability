@@ -110,6 +110,9 @@ Rules:
   changes only on a path no journey takes (for example a "store full"
   rejection counter) goes in `metrics_optional`. It is then reported, not
   failed. Do not add code to the service only to make a metric appear.
+- A metric that the contract marks **alerting** always goes in `metrics`,
+  never in `metrics_optional`. The contract requires it from startup, so a
+  clean run must export it.
 - Never weaken an expectation to make a check pass.
 
 ### Step 3: Run the Verification
