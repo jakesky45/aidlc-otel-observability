@@ -91,7 +91,7 @@ run below: the plugin version, the result and the gaps it found.
 | Run | Plugin | Scope | Result | Gaps found |
 |---|---|---|---|---|
 | orders-api | 0.1.1 to 0.2.2 | mvp | PASS after hand fixes | contract written before alarms (0.2.3); OTLP targets unowned in Build and Test (0.2.4) |
-| stock-api | 0.2.4 | mvp | (running) | |
+| stock-api | 0.2.4 to 0.2.9 | mvp | PASS on the second verify run; two hand fixes | NFR Design proposed a stand-in OTLP receiver in the tests (0.2.7); verify required a log line on a read that correctly logs nothing (0.2.10). Right first time: the contract (alerting counter marked, SLIs with sources), the starter chosen for a named reason (Jib, no `-javaagent`), the untraced-health sampler (0.2.6), add(0), Build and Test handing OBS-EXPORT to verification (0.2.4). Infrastructure Design was skipped, so 0.2.3 is still untested. |
 
 ## 4. CI on this repository
 
@@ -154,7 +154,12 @@ Completion Handoff. Still to do: the CI matrix (latest and latest-1).
 Measure the tokens and the stage time that the plugin adds to a run, with
 `/aidlc-session-cost`.
 
-Evidence: (not yet)
+Evidence: stock-api run, 17 Dec 2026, from the audit log's per-stage cost:
+the whole run cost USD 42.48; the plugin's own stage (Observability
+Verification) cost USD 1.53, about 4 %. The plugin's steps inside NFR
+Requirements and Code Generation are not split out in the log; an estimate
+for the plugin's whole share is 5 to 8 %. Still to do: a run with and
+without the plugin for a measured figure.
 
 ## 7. Publication
 
@@ -181,6 +186,12 @@ approval.
 - Dashboards and alarms as one reusable module, built on the
   semantic-convention names (`http.server.request.duration`) and the
   contract's alerting metrics. CloudWatch first.
+- A verify journey that drives each alerting counter (for example a
+  reservation beyond the stock, answered 409), and a check that the counter
+  is at least 1 after it. Today the tool checks that a metric exists, not
+  its value, so the increase is proven only by unit tests.
+- At NFR Requirements, ask which business volumes matter (demand counters,
+  an early-warning stock gauge), with the cardinality caution.
 - Not a candidate: a wrapper library around the OpenTelemetry API. Code
   depends on the API; standardise in configuration, conventions and
   extensions.
