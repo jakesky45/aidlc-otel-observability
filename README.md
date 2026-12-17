@@ -67,6 +67,7 @@ tests pass on it.
 contributions/construction/nfr-requirements.md   # Step 5b: write the contract
 contributions/construction/infrastructure-design.md # Step 5b: mark alerting metrics
 contributions/construction/code-generation.md    # Step 1b: read it; Step 4b: instrument
+contributions/construction/build-and-test.md     # Step 1b: OTLP targets go to verification
 stages/construction/otel-observability-verify.md # the verification stage
 sensors/aidlc-otel-contract-signals.md           # advisory sensor manifest
 tools/otel-observability-verify.ts               # fixture collector + checks

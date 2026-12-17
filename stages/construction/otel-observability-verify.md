@@ -57,7 +57,8 @@ For each unit of work that has `otel-observability-contract.md` (under
 `<record>/construction/{unit-name}/nfr-requirements/`), read the contract and
 the unit's `code-summary.md` (its Telemetry section gives the run settings).
 Read the build-and-test summary to find the built artefact and its start
-command.
+command. In its Target Verification Matrix, list the targets whose Owning
+Stage is `otel-observability-verify`. This stage gives their verdicts.
 
 ### Step 2: Write the Verify Plan
 
@@ -138,6 +139,10 @@ these sections:
 - `## Fixture Collector`: distribution, version and SHA-256 from the evidence.
 - `## Checks`: each check, its result and its detail, grouped by journey,
   then metrics, then service identity, then logs.
+- `## Targets`: each Build and Test target whose Owning Stage is
+  `otel-observability-verify`, with its target ID, the checks that prove it,
+  and exactly one verdict: `Met` when all those checks pass, `Not Met` when
+  one fails. Write "none" when Build and Test gave this stage no targets.
 - `## Gaps`: each failed or not-observed check, what it means, and the
   stage that should fix it (usually Code Generation). Do not change the code
   in this stage.
