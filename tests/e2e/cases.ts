@@ -1,0 +1,153 @@
+// cases.ts: the fixture cases that prove the verify tool's checks catch
+// faults. Shared by negative.ts (one run of each case) and matrix.ts (many
+// rounds across collector and instrumentation versions).
+
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { main, type Evidence, type VerifyPlan } from "../../tools/otel-observability-verify.ts";
+
+export const ROOT = resolve(import.meta.dir, "../..");
+export const APP = join(ROOT, "tests/fixtures/java-app");
+const AGENT = "-javaagent:target/agent/opentelemetry-javaagent.jar";
+const EXTENSION = "-Dotel.javaagent.extensions=target/agent/health-sampler.jar";
+const JAVA = process.env.JAVA_HOME ? `${process.env.JAVA_HOME}/bin/java` : "java";
+
+export interface Case {
+  name: string;
+  what: string;
+  env?: Record<string, string>; // run configuration of this case
+  jvm?: string; // extra JVM flags
+  agent?: boolean; // run the agent build with the Java agent (and jvm for the extension)
+  mustFail: string[]; // exactly the required checks that must fail; empty means the run must PASS
+}
+
+export const CASES: Case[] = [
+  { name: "good", what: "meets the contract", mustFail: [] },
+  {
+    name: "wrong-service-name",
+    what: "the run configuration gives another service.name",
+    env: { OTEL_SERVICE_NAME: "someone-else" },
+    mustFail: ["identity.service.name"],
+  },
+  {
+    name: "no-entry-span",
+    what: "the Spring MVC instrumentation is off, so no journey has an entry span",
+    jvm: "-Dotel.instrumentation.spring-webmvc.enabled=false",
+    // The same instrumentation makes the duration metric and the log trace context.
+    mustFail: ["J1.span", "J1.log_correlated", "J2.span", "metric.http.server.request.duration", "logs.trace_id"],
+  },
+  {
+    name: "uncorrelated-logs",
+    what: "J1 logs outside the request's trace",
+    env: { FIXTURE_FAULT: "uncorrelated-logs" },
+    mustFail: ["J1.log_correlated", "logs.trace_id"],
+  },
+  {
+    name: "traced-health",
+    what: "health probes are traced",
+    env: { FIXTURE_FAULT: "traced-health" },
+    mustFail: ["J3.no_span"],
+  },
+  {
+    name: "no-zero-init",
+    what: "the alerting counter is not recorded at startup",
+    env: { FIXTURE_FAULT: "no-zero-init" },
+    mustFail: ["metric.fixture.items.rejected"],
+  },
+  // The same app and contract with the OpenTelemetry Java agent instead of the starter.
+  { name: "agent-good", what: "meets the contract with the Java agent", agent: true, jvm: EXTENSION, mustFail: [] },
+  {
+    name: "agent-no-extension",
+    what: "the Java agent runs without the health sampler extension",
+    agent: true,
+    mustFail: ["J3.no_span"],
+  },
+  {
+    name: "agent-no-zero-init",
+    what: "with the Java agent, the alerting counter is not recorded at startup",
+    agent: true,
+    jvm: EXTENSION,
+    env: { FIXTURE_FAULT: "no-zero-init" },
+    mustFail: ["metric.fixture.items.rejected"],
+  },
+];
+
+// appDir holds target/fixture-app.jar, target/fixture-app-agent.jar and
+// target/agent/ (the agent jar and the sampler extension).
+export function planFor(c: Case, appDir: string = APP): VerifyPlan {
+  return {
+    service: { name: "fixture-app", namespace: "fixture" },
+    start: {
+      command: c.agent
+        ? `"${JAVA}" ${AGENT} ${c.jvm ?? ""} -jar target/fixture-app-agent.jar`
+        : `"${JAVA}" ${c.jvm ?? ""} -jar target/fixture-app.jar`,
+      cwd: appDir,
+      env: {
+        OTEL_SERVICE_NAME: "fixture-app",
+        OTEL_RESOURCE_ATTRIBUTES: "service.namespace=fixture,deployment.environment.name=test",
+        ...c.env,
+      },
+      base_url: "http://127.0.0.1:18081",
+      ready_path: "/actuator/health",
+      ready_timeout_seconds: 60,
+    },
+    journeys: [
+      {
+        id: "J1",
+        name: "create an item",
+        request: { method: "POST", path: "/items", body: { name: "widget" } },
+        capture: { item_id: "id" },
+        expect: { span_name: "POST /items", status: 201, log_correlated: true },
+      },
+      {
+        id: "J2",
+        name: "get the item",
+        request: { method: "GET", path: "/items/{{item_id}}" },
+        expect: { span_name: "GET /items/{id}", status: 200 },
+      },
+      {
+        id: "J3",
+        name: "health probe",
+        request: { method: "GET", path: "/actuator/health" },
+        expect: { no_span_path_prefix: "/actuator/health", status: 200 },
+      },
+    ],
+    // fixture.items.rejected is alerting, so it is always required.
+    metrics: ["http.server.request.duration", "fixture.items.rejected"],
+    logs: { require_trace_id: true },
+  };
+}
+
+// Runs one case with the verify tool. Returns what was wrong; empty means the
+// case behaved as expected.
+export async function runCase(
+  c: Case,
+  dir: string,
+  opts: { appDir?: string; collectorVersion?: string } = {},
+): Promise<{ problems: string[]; failed: string[] }> {
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const planPath = join(dir, "plan.json");
+  writeFileSync(planPath, `${JSON.stringify(planFor(c, opts.appDir), null, 2)}\n`);
+  const outPath = join(dir, "evidence.json");
+  try {
+    const flags = ["--plan", planPath, "--out", outPath];
+    if (opts.collectorVersion) flags.push("--collector-version", opts.collectorVersion);
+    await main(flags);
+  } catch (err) {
+    return { problems: [`the run did not finish: ${err instanceof Error ? err.message : String(err)}`], failed: [] };
+  }
+  const ev = JSON.parse(readFileSync(outPath, "utf-8")) as Evidence;
+  const failed = ev.checks.filter((k) => k.required && !k.pass).map((k) => k.id);
+
+  const problems: string[] = [];
+  if (c.mustFail.length === 0) {
+    if (!ev.pass) problems.push(`must PASS, but failed: ${failed.join(", ")}`);
+  } else {
+    if (ev.pass) problems.push("must FAIL, but passed");
+    for (const id of c.mustFail) if (!failed.includes(id)) problems.push(`${id} must fail, but did not`);
+    for (const id of failed) if (!c.mustFail.includes(id)) problems.push(`${id} failed, but must not`);
+  }
+  return { problems, failed };
+}
+

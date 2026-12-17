@@ -12,9 +12,13 @@ be merged into AI-DLC core.
 The verify tool must fail on a service that breaks its contract, not only
 pass on a good one.
 
-- Fixture: `tests/fixtures/java-app`, a small Spring Boot service with the
-  OpenTelemetry Spring Boot starter. It meets its contract, and
-  `FIXTURE_FAULT` or the run configuration switches on one fault at a time.
+- Fixture: `tests/fixtures/java-app`, a small Spring Boot service. The
+  default build uses the OpenTelemetry Spring Boot starter; the `agent`
+  profile builds it for the OpenTelemetry Java agent. One sampler class in
+  `tests/fixtures/health-sampler` leaves health probes untraced: a bean with
+  the starter, an agent extension with the agent. The app meets its
+  contract, and `FIXTURE_FAULT` or the run configuration switches on one
+  fault at a time.
 - Test: `tests/e2e/negative.ts`. The good case must PASS. Each fault case
   must FAIL on exactly its named checks, and on no other check.
 
@@ -26,6 +30,9 @@ pass on a good one.
 | uncorrelated-logs | J1 logs outside the request's trace | `J1.log_correlated`, `logs.trace_id` |
 | traced-health | health probes are traced | `J3.no_span` |
 | no-zero-init | the alerting counter is not recorded at startup | `metric.fixture.items.rejected` |
+| agent-good | none, with the Java agent and the sampler extension | nothing |
+| agent-no-extension | the Java agent runs without the sampler extension | `J3.no_span` |
+| agent-no-zero-init | with the Java agent, the alerting counter is not recorded at startup | `metric.fixture.items.rejected` |
 
 Not a runtime check: hand-written RED counters (for example an
 `http_requests_total` counter next to `http.server.request.duration`). A
@@ -36,21 +43,39 @@ Weak check: `logs.trace_id` passes when one log record has a trace id (the
 good run had 1 of 15, because startup logs have none). The per-journey
 `log_correlated` check is the strong one; keep it on every traced journey.
 
+Reliability and versions: `tests/e2e/matrix.ts` runs the cases for many
+rounds across collector versions (default 0.167.0 and 0.166.0) and
+instrumentation versions (default 2.34.0 and 2.33.1), and logs each result.
+`--summary` marks each combination OK, FLAKY or WRONG.
+
+Matrix evidence: (not yet run)
+
 Evidence: 17 Dec 2026, plugin 0.2.5, otelcol 0.167.0, Spring Boot 4.1.3 with
 starter 2.34.0, macOS arm64: 6 of 6 cases behaved as expected. The first
 run also found a tool fault: when the service exited at startup, the tool
-waited for the full timeout. Fixed in 0.2.5. The rule that a case fails on
-exactly its named checks was added after this run, from its output; the
-next run confirms it.
+waited for the full timeout. Fixed in 0.2.5. Second run, 17 Dec 2026, plugin 0.2.6, with the agent cases and the rule
+that a case fails on exactly its named checks: 9 of 9 cases behaved as
+expected, with the starter and with the Java agent 2.34.0.
 
 - [x] Step 1 done.
 
 ## 2. Both instrumentation paths work
 
-Both runs so far chose the Spring Boot starter. Run one intent where the
-design chooses the OpenTelemetry Java agent, the default.
+Both AI-DLC runs so far chose the Spring Boot starter.
 
-Evidence: (not yet run)
+- The agent cases of step 1 run the same app and contract with the
+  OpenTelemetry Java agent 2.34.0 and the sampler extension.
+- The agent has no setting that excludes a URL path from traces (checked in
+  the agent configuration documentation, December 2026). Code Generation's
+  rule since 0.2.6: one sampler class, installed with
+  `addSamplerCustomizer`, as a bean with the starter and as an agent
+  extension with the agent. The agent's declarative configuration has a
+  rule-based sampler, but the agent's support for it is experimental.
+- Still to do: one AI-DLC run where the design chooses the agent.
+
+Evidence: 17 Dec 2026, plugin 0.2.6: agent-good PASS; agent-no-extension
+fails only `J3.no_span`; agent-no-zero-init fails only the alerting metric.
+The agent and the starter give the same span and metric names.
 
 ## 3. Clean runs on varied intents
 
@@ -84,7 +109,18 @@ core renumbers a step, a fragment can land in the wrong place.
   the pin moves.
 - The README says which AI-DLC versions each plugin release supports.
 
-Evidence: (not yet)
+Done in 0.2.6:
+- `tests/composed.test.ts` composes the plugin into a copy of AI-DLC and
+  fails when a plugin step lands after its stage's Completion Handoff, the
+  same check as AI-DLC's reference plugin `test-pro`. It runs with
+  `bun test tests/`.
+- `tools/otel-observability-doctor.ts` adds 14 rows to `/aidlc --doctor`:
+  the installed stage, sensor and tools, each plugin step and its place, and
+  Java and `tar` (advisory).
+
+Evidence: 17 Dec 2026, AI-DLC 2.12.1 preview (90597cb): 25 tests pass; the
+doctor shows 14 `ok` rows; the placement check reports a step put after
+Completion Handoff. Still to do: the CI matrix (latest and latest-1).
 
 ## 6. Cost
 

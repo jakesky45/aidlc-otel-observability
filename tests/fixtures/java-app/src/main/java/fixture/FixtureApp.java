@@ -4,13 +4,6 @@ import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.metrics.LongCounter;
-import io.opentelemetry.api.trace.SpanKind;
-import io.opentelemetry.context.Context;
-import io.opentelemetry.sdk.autoconfigure.spi.AutoConfigurationCustomizerProvider;
-import io.opentelemetry.sdk.trace.data.LinkData;
-import io.opentelemetry.sdk.trace.samplers.Sampler;
-import io.opentelemetry.sdk.trace.samplers.SamplingResult;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -18,7 +11,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
-import org.springframework.context.annotation.Bean;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -35,10 +27,13 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * FIXTURE_FAULT switches on one code fault:
  *   uncorrelated-logs  J1 logs on a new thread, outside the request's trace
- *   traced-health      health probes are traced
+ *   traced-health      health probes are traced (see the health-sampler module)
  *   no-zero-init       the alerting counter is not recorded at startup
- * The run configuration faults (wrong service name, no entry spans) are set
- * in the verify plans, not here.
+ * The run configuration faults (wrong service name, no entry spans, no agent
+ * extension) are set in the verify plans, not here.
+ *
+ * The OpenTelemetry instance comes from StarterTelemetry or AgentTelemetry,
+ * whichever matches the build.
  */
 @SpringBootApplication
 @RestController
@@ -86,27 +81,5 @@ public class FixtureApp {
     ResponseEntity<Map<String, String>> get(@PathVariable String id) {
         String name = items.get(id);
         return name == null ? ResponseEntity.notFound().build() : ResponseEntity.ok(Map.of("id", id, "name", name));
-    }
-
-    /** Leaves health probes out of traces, unless the traced-health fault is on. */
-    @Bean
-    static AutoConfigurationCustomizerProvider healthProbeSampler() {
-        return customizer -> customizer.addSamplerCustomizer((configured, config) ->
-                FAULT.equals("traced-health") ? configured : new Sampler() {
-                    @Override
-                    public SamplingResult shouldSample(Context parent, String traceId, String name,
-                            SpanKind kind, Attributes attributes, List<LinkData> links) {
-                        String path = attributes.get(AttributeKey.stringKey("url.path"));
-                        if (kind == SpanKind.SERVER && path != null && path.startsWith("/actuator/health")) {
-                            return SamplingResult.drop();
-                        }
-                        return configured.shouldSample(parent, traceId, name, kind, attributes, links);
-                    }
-
-                    @Override
-                    public String getDescription() {
-                        return "HealthProbeSampler";
-                    }
-                });
     }
 }

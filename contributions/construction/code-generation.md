@@ -78,6 +78,23 @@ When the contract exists, also include these rules in the delegation prompt:
     example `reason=store_full`). An OpenTelemetry counter is exported only
     after its first measurement; without the 0, the alarm sees missing data.
     Do not do this for counters the contract does not mark alerting.
+  - For each journey that the contract says is **not traced** (for example
+    health probes), drop its SERVER spans with a sampler. Write one small
+    `Sampler` class that returns `SamplingResult.drop()` for a SERVER span
+    whose `url.path` starts with the journey's path, and gives every other
+    span to the configured sampler. Install it with
+    `AutoConfigurationCustomizerProvider.addSamplerCustomizer(...)`, which
+    wraps the configured sampler, so `OTEL_TRACES_SAMPLER` still works:
+    - with the Spring Boot starter, as a `static` `@Bean` of type
+      `AutoConfigurationCustomizerProvider`
+    - with the Java agent, as an agent extension: a small jar with the same
+      class and a `META-INF/services` entry for
+      `AutoConfigurationCustomizerProvider`, loaded with
+      `-Dotel.javaagent.extensions=<jar>` in the run configuration
+    The agent has no setting that excludes a URL path. Do not use the
+    agent's declarative configuration file for this while the agent's
+    support for it is experimental: it also stops the standard `OTEL_*`
+    variables from setting the SDK.
   - Log through SLF4J with Logback or Log4j 2, as JSON. Make sure each log
     line carries `trace_id` and `span_id`.
 - For other languages, use the OpenTelemetry SDK of that language and follow

@@ -98,8 +98,17 @@ needs Java 21 and Maven, and it downloads the fixture collector on its first
 run:
 
 ```bash
-(cd tests/fixtures/java-app && mvn -B package -DskipTests)
+(cd tests/fixtures && mvn -B package -DskipTests && mvn -B package -DskipTests -Pagent)
 bun tests/e2e/negative.ts
+```
+
+The matrix runs the same cases many times, across collector and
+instrumentation versions, and logs every result. Leave it running, then read
+the summary:
+
+```bash
+caffeinate -i bun tests/e2e/matrix.ts --rounds 50
+bun tests/e2e/matrix.ts --summary
 ```
 
 `docs/readiness.md` lists what must be true before 1.0.

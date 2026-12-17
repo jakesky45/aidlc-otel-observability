@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Test fixture of the otel-observability plugin: a tiny service that meets
      its observability contract, with faults that can be switched on one at a
-     time. tests/e2e/negative.ts runs the verify tool on each fault. -->
+     time. Build it from tests/fixtures (see the pom there). tests/e2e/negative.ts
+     runs the verify tool on each fault. -->
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
@@ -42,12 +43,12 @@
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
         <dependency>
-            <groupId>io.opentelemetry.instrumentation</groupId>
-            <artifactId>opentelemetry-spring-boot-starter</artifactId>
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-api</artifactId>
         </dependency>
     </dependencies>
     <build>
-        <finalName>fixture-app</finalName>
+        <finalName>${fixture.jar}</finalName>
         <plugins>
             <plugin>
                 <groupId>org.springframework.boot</groupId>
@@ -55,4 +56,80 @@
             </plugin>
         </plugins>
     </build>
+    <profiles>
+        <!-- The default: the OpenTelemetry Spring Boot starter, with the health
+             sampler as a bean. -->
+        <profile>
+            <id>starter</id>
+            <activation>
+                <activeByDefault>true</activeByDefault>
+            </activation>
+            <properties>
+                <fixture.jar>fixture-app</fixture.jar>
+            </properties>
+            <dependencies>
+                <dependency>
+                    <groupId>io.opentelemetry.instrumentation</groupId>
+                    <artifactId>opentelemetry-spring-boot-starter</artifactId>
+                </dependency>
+                <dependency>
+                    <groupId>fixture</groupId>
+                    <artifactId>health-sampler</artifactId>
+                    <version>0.0.0</version>
+                </dependency>
+            </dependencies>
+        </profile>
+        <!-- The OpenTelemetry Java agent. The app has only the API; the agent
+             jar and the sampler extension are copied to target/agent/ and given
+             to the JVM in the run configuration. -->
+        <profile>
+            <id>agent</id>
+            <properties>
+                <fixture.jar>fixture-app-agent</fixture.jar>
+            </properties>
+            <build>
+                <plugins>
+                    <plugin>
+                        <!-- The starter's configuration needs the SDK classes. -->
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-compiler-plugin</artifactId>
+                        <configuration>
+                            <excludes>
+                                <exclude>fixture/StarterTelemetry.java</exclude>
+                            </excludes>
+                        </configuration>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-dependency-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>copy-agent</id>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>copy</goal>
+                                </goals>
+                                <configuration>
+                                    <outputDirectory>${project.build.directory}/agent</outputDirectory>
+                                    <stripVersion>true</stripVersion>
+                                    <artifactItems>
+                                        <artifactItem>
+                                            <groupId>io.opentelemetry.javaagent</groupId>
+                                            <artifactId>opentelemetry-javaagent</artifactId>
+                                            <version>${opentelemetry-instrumentation.version}</version>
+                                        </artifactItem>
+                                        <artifactItem>
+                                            <groupId>fixture</groupId>
+                                            <artifactId>health-sampler</artifactId>
+                                            <version>0.0.0</version>
+                                        </artifactItem>
+                                    </artifactItems>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>
