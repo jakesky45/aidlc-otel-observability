@@ -3,6 +3,16 @@
 Each release says what changed and why. Most changes came from a real
 AI-DLC run that found a gap.
 
+## 0.2.14 (18 Dec 2026)
+
+- Code Generation, agent extension in a Spring Boot build: exclude the
+  extension's SDK artifacts from `spring-boot-maven-plugin` (or build the
+  extension in its own module), and check that no `opentelemetry-sdk` jar
+  is in the application jar. Why: Spring Boot's repackage includes
+  `provided` dependencies, so a `provided` SDK SPI pulled the whole SDK
+  into `BOOT-INF/lib` (checked with Spring Boot 3.5.16). Found by the
+  room-booking run at the Code Generation plan.
+
 ## 0.2.13 (17 Dec 2026)
 
 Found by the room-booking run (brownfield, feature scope) at NFR

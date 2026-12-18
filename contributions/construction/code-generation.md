@@ -96,6 +96,11 @@ When the contract exists, also include these rules in the delegation prompt:
       copy it next to the agent in the run configuration. Its OpenTelemetry
       SDK dependencies are compile-only (Maven `provided`): the agent gives
       them at run time, so they are not a second instrumentation framework.
+      Spring Boot's repackage puts `provided` dependencies into the
+      application jar, with what they bring in (the whole SDK). So, in the
+      same build, exclude each SDK artifact from `spring-boot-maven-plugin`,
+      or build the extension in a module of its own. Add a build check that
+      fails when an `opentelemetry-sdk` jar is in the application jar.
     The agent has no setting that excludes a URL path. Do not use the
     agent's declarative configuration file for this while the agent's
     support for it is experimental: it also stops the standard `OTEL_*`
