@@ -40,14 +40,27 @@ export const CASES: Case[] = [
     name: "no-entry-span",
     what: "the Spring MVC instrumentation is off, so no journey has an entry span",
     jvm: "-Dotel.instrumentation.spring-webmvc.enabled=false",
-    // The same instrumentation makes the duration metric and the log trace context.
-    mustFail: ["J1.span", "J1.log_correlated", "J2.span", "metric.http.server.request.duration", "logs.trace_id"],
+    // The same instrumentation makes the duration metric and the log trace
+    // context. With no SERVER span at all, J3's absence proves nothing.
+    mustFail: ["J1.span", "J1.log_correlated", "J1.log_attributes", "J2.span", "J3.no_span", "metric.http.server.request.duration", "logs.trace_id"],
   },
   {
     name: "uncorrelated-logs",
     what: "J1 logs outside the request's trace",
     env: { FIXTURE_FAULT: "uncorrelated-logs" },
-    mustFail: ["J1.log_correlated", "logs.trace_id"],
+    mustFail: ["J1.log_correlated", "J1.log_attributes", "logs.trace_id"],
+  },
+  {
+    name: "no-log-fields",
+    what: "the run configuration does not turn on key-value capture, so J1's log record has no fields",
+    env: { OTEL_INSTRUMENTATION_LOGBACK_APPENDER_EXPERIMENTAL_CAPTURE_KEY_VALUE_PAIR_ATTRIBUTES: "false" },
+    mustFail: ["J1.log_attributes"],
+  },
+  {
+    name: "wrong-namespace",
+    what: "the run configuration gives another service.namespace",
+    env: { OTEL_RESOURCE_ATTRIBUTES: "service.namespace=someone-else,deployment.environment.name=test" },
+    mustFail: ["identity.service.namespace"],
   },
   {
     name: "traced-health",
@@ -60,6 +73,12 @@ export const CASES: Case[] = [
     what: "the alerting counter is not recorded at startup",
     env: { FIXTURE_FAULT: "no-zero-init" },
     mustFail: ["metric.fixture.items.rejected", "metric.fixture.items.rejected.series"],
+  },
+  {
+    name: "nonzero-at-start",
+    what: "the alerting counter starts at 1, not 0",
+    env: { FIXTURE_FAULT: "nonzero-at-start" },
+    mustFail: ["metric.fixture.items.rejected.series"],
   },
   // The same app and contract with the OpenTelemetry Java agent instead of the starter.
   { name: "agent-good", what: "meets the contract with the Java agent", agent: true, extensions: [EXTENSION], mustFail: [] },
@@ -83,7 +102,8 @@ export const CASES: Case[] = [
     agent: true,
     extensions: [EXTENSION],
     jar: "fixture-app.jar",
-    mustFail: ["identity.instrumentation"],
+    // The starter jar also carries the SDK, which the jar check sees.
+    mustFail: ["identity.instrumentation", "artifact.no_sdk"],
   },
 ];
 
@@ -95,11 +115,12 @@ export function planFor(c: Case, appDir: string = APP, otelVersion: string = FIX
     service: { name: "fixture-app", namespace: "fixture" },
     start: {
       command: `"${JAVA}" ${c.jvm ?? ""} -jar target/${jar}`,
-      ...(c.agent ? { java_agent: { version: otelVersion, extensions: c.extensions ?? [] } } : {}),
+      ...(c.agent ? { java_agent: { version: otelVersion, extensions: c.extensions ?? [] }, artifact: `target/${jar}` } : {}),
       cwd: appDir,
       env: {
         OTEL_SERVICE_NAME: "fixture-app",
         OTEL_RESOURCE_ATTRIBUTES: "service.namespace=fixture,deployment.environment.name=test",
+        OTEL_INSTRUMENTATION_LOGBACK_APPENDER_EXPERIMENTAL_CAPTURE_KEY_VALUE_PAIR_ATTRIBUTES: "true",
         ...c.env,
       },
       base_url: "http://127.0.0.1:18081",
@@ -112,7 +133,7 @@ export function planFor(c: Case, appDir: string = APP, otelVersion: string = FIX
         name: "create an item",
         request: { method: "POST", path: "/items", body: { name: "widget" } },
         capture: { item_id: "id" },
-        expect: { span_name: "POST /items", status: 201, log_correlated: true },
+        expect: { span_name: "POST /items", status: 201, log_correlated: true, log_attributes: ["outcome"] },
       },
       {
         id: "J2",
@@ -129,7 +150,7 @@ export function planFor(c: Case, appDir: string = APP, otelVersion: string = FIX
     ],
     // fixture.items.rejected is alerting, so it is always required.
     metrics: ["http.server.request.duration", "fixture.items.rejected"],
-    // add(0) at start: the series is in the first export.
+    // add(0) at startup: the series is at 0 before the first journey.
     series: [{ metric: "fixture.items.rejected", attribute: "reason", values: ["full"] }],
     logs: { require_trace_id: true },
   };

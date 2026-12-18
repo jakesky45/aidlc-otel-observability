@@ -10,7 +10,9 @@ adds:
 fragments:
   - anchor: after-step:1
     order: 100
-  - anchor: after-step:4
+  - anchor: before-step:4
+    order: 100
+  - anchor: after-step:5
     order: 100
 ---
 
@@ -28,11 +30,12 @@ When the contract exists, the plan must contain a step named
 **Instrument with OpenTelemetry**. That step lists each journey (`J1`, `J2`)
 and the spans, metrics and logs the contract gives for it.
 
-## fragment: after-step:4
+## fragment: before-step:4
 
-### Step 4b (otel-observability): Instrumentation rules for the developer
+### Step 3b (otel-observability): Instrumentation rules for the developer
 
-When the contract exists, also include these rules in the delegation prompt:
+When the contract exists, include these rules in the delegation prompt of
+Step 4:
 
 - Use only the OpenTelemetry API and SDK. Do not add a vendor SDK or a vendor
   agent, and do not call a metrics backend directly from the code.
@@ -81,7 +84,8 @@ When the contract exists, also include these rules in the delegation prompt:
   - For each journey that the contract says is **not traced** (for example
     health probes), drop its SERVER spans with a sampler. Write one small
     `Sampler` class that returns `SamplingResult.drop()` for a SERVER span
-    whose `url.path` starts with the journey's path, and gives every other
+    whose `url.path` equals the journey's path or starts with that path
+    followed by `/`, and gives every other
     span to the configured sampler. Install it with
     `AutoConfigurationCustomizerProvider.addSamplerCustomizer(...)`, which
     wraps the configured sampler, so `OTEL_TRACES_SAMPLER` still works:
@@ -99,8 +103,10 @@ When the contract exists, also include these rules in the delegation prompt:
       Spring Boot's repackage puts `provided` dependencies into the
       application jar, with what they bring in (the whole SDK). So, in the
       same build, exclude each SDK artifact from `spring-boot-maven-plugin`,
-      or build the extension in a module of its own. Add a build check that
-      fails when an `opentelemetry-sdk` jar is in the application jar.
+      or build the extension in a module of its own. Keep the extension
+      classes and their `META-INF/services` file out of the application
+      jar. Observability Verification checks the application jar for SDK
+      jars and the services file (`artifact.no_sdk`).
       Compile the extension against the SDK version that the pinned agent
       ships: import `io.opentelemetry.instrumentation:opentelemetry-instrumentation-bom`
       at the agent's version (it imports the matching `opentelemetry-bom`).
@@ -112,7 +118,8 @@ When the contract exists, also include these rules in the delegation prompt:
     variables from setting the SDK.
   - Log through SLF4J with Logback or Log4j 2, as JSON. Make sure each log
     line carries `trace_id` and `span_id`.
-  - When the contract names fields for a log line, write them as key-value
+  - When the contract names **Log fields** for a log line, write them, with
+    exactly those keys, as key-value
     pairs (SLF4J `addKeyValue`). With Logback, the OTLP log records carry
     them only when the run configuration sets
     `OTEL_INSTRUMENTATION_LOGBACK_APPENDER_EXPERIMENTAL_CAPTURE_KEY_VALUE_PAIR_ATTRIBUTES=true`
@@ -137,7 +144,23 @@ When the contract exists, also include these rules in the delegation prompt:
 - With the **Java agent**, unit and integration tests do not run the agent,
   so they cannot see its entry spans. Do not try to test those in the build.
   The verification stage checks them.
-- In `code-summary.md`, add a section **Telemetry** that lists, for each
-  journey, the spans and metrics the code makes, and the run settings it needs.
-  With the Java agent, also give the pinned agent version and the path of
-  each agent extension jar that the build makes.
+- Do not put raw request values in span or metric attributes, or in log
+  fields: no request bodies, no messages built from input, and no ids of
+  resources that were not found. Put an id of a person only where a
+  requirement names it.
+
+## fragment: after-step:5
+
+### Step 5b (otel-observability): The Telemetry section of the code summary
+
+When the contract exists, add a section **Telemetry** to `code-summary.md`.
+It lists:
+
+- for each journey, the spans and metrics the code makes, and the log fields
+- the run settings the service needs (for example `OTEL_SERVICE_NAME`)
+- a **local start command** without the agent, for example
+  `java -jar target/app.jar`. Observability Verification uses this command.
+  Do not give the command of the Dockerfile or the start script.
+- the path of the application jar
+- with the Java agent, the pinned agent version and the path of each agent
+  extension jar that the build makes

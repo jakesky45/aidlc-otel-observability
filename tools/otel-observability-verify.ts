@@ -28,13 +28,13 @@
 //        [--collector-version 0.167.0] [--cache-dir <dir>]
 
 import { type ChildProcess, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
-export const PLUGIN_VERSION = "0.2.16";
+export const PLUGIN_VERSION = "0.2.17";
 // The fixture collector version. Move it on with plugin releases, after the
 // tests pass on the new version.
 export const PINNED_COLLECTOR_VERSION = "0.167.0";
@@ -75,6 +75,9 @@ export interface VerifyPlan {
     // makes (paths relative to cwd). The tool attaches them; the command
     // must not carry its own -javaagent.
     java_agent?: { version: string; extensions?: string[] };
+    // The application jar (relative to cwd). On the agent path the tool
+    // checks that it holds no OpenTelemetry SDK jar and no extension class.
+    artifact?: string;
   };
   journeys: Journey[];
   metrics?: string[]; // metric names that must be exported: only those the journeys exercise
@@ -189,9 +192,54 @@ const SERVER = 2;
 // telemetry.distro.name that the OpenTelemetry Java agent sets.
 export const JAVA_AGENT_DISTRO = "opentelemetry-java-instrumentation";
 
+// --------------------------------------------------------- plan validation
+
+const EXPECT_KEYS = new Set(["span_name", "no_span_path_prefix", "status", "log_correlated", "log_attributes"]);
+
+// A plan mistake must stop the run: a check that is silently left out passes.
+export function validatePlan(plan: VerifyPlan): string[] {
+  const errs: string[] = [];
+  if (!plan?.service?.name) errs.push("service.name is missing");
+  if (!plan?.start?.command) errs.push("start.command is missing");
+  if (!plan?.start?.base_url) errs.push("start.base_url is missing");
+  if (!plan?.start?.ready_path) errs.push("start.ready_path is missing");
+  for (const k of Object.keys(plan?.start?.env ?? {})) {
+    if (/^OTEL_EXPORTER_OTLP_/.test(k) || /^OTEL_(TRACES|METRICS|LOGS)_EXPORTER$/.test(k)) {
+      errs.push(`start.env sets ${k}: the tool sets the export settings itself; remove it`);
+    }
+  }
+  if (!Array.isArray(plan?.journeys) || plan.journeys.length === 0) errs.push("journeys is empty");
+  const ids = new Set<string>();
+  for (const j of plan?.journeys ?? []) {
+    const id = j?.id ?? "(no id)";
+    if (!j?.id) errs.push("a journey has no id");
+    else if (ids.has(j.id)) errs.push(`journey id ${j.id} is used twice`);
+    ids.add(j?.id);
+    if (!j?.request?.method || !j?.request?.path) errs.push(`${id}: request needs method and path`);
+    const e = j?.expect ?? {};
+    for (const k of Object.keys(e)) if (!EXPECT_KEYS.has(k)) errs.push(`${id}: unknown expect key "${k}"`);
+    if ((e.log_correlated || e.log_attributes?.length) && !e.span_name) {
+      errs.push(`${id}: log_correlated and log_attributes need span_name`);
+    }
+    if (!e.span_name && !e.no_span_path_prefix && e.status === undefined) errs.push(`${id}: expect checks nothing`);
+  }
+  for (const sr of plan?.series ?? []) {
+    if (!sr?.metric || !sr?.attribute || !sr?.values?.length) errs.push("a series entry needs metric, attribute and values");
+  }
+  return errs;
+}
+
 // `atStart` is the telemetry exported before the first journey. When it is
 // given, the series check reads it and requires each value at 0.
-export function evaluate(plan: VerifyPlan, cap: Captured, statuses: Record<string, number>, atStart?: Captured): Check[] {
+// `traces` maps a journey id to the trace id the tool sent with it. When it
+// is given, a journey's span and log checks look only at that trace.
+export function evaluate(
+  plan: VerifyPlan,
+  cap: Captured,
+  statuses: Record<string, number>,
+  atStart?: Captured,
+  traces?: Record<string, string>,
+): Check[] {
   const checks: Check[] = [];
 
   // Service identity: every resource that sent data must carry the
@@ -239,20 +287,28 @@ export function evaluate(plan: VerifyPlan, cap: Captured, statuses: Record<strin
         detail: `expected ${j.expect.status}, got ${status ?? "no response"}`,
       });
     }
+    const tid = traces?.[j.id];
+    // The journey's own SERVER spans: in its trace when the tool sent one.
+    const own = j.expect.span_name
+      ? cap.spans.filter((s) => s.kind === SERVER && s.name === j.expect.span_name && (!tid || s.traceId === tid))
+      : [];
     if (j.expect.span_name) {
-      const hit = cap.spans.find((s) => s.kind === SERVER && s.name === j.expect.span_name);
+      const elsewhere = Boolean(tid) && own.length === 0 && cap.spans.some((s) => s.kind === SERVER && s.name === j.expect.span_name);
       const servers = [...new Set(cap.spans.filter((s) => s.kind === SERVER).map((s) => s.name))];
       checks.push({
         id: `${j.id}.span`,
         required: true,
-        pass: Boolean(hit),
-        detail: hit
-          ? `SERVER span "${j.expect.span_name}" found`
-          : `no SERVER span "${j.expect.span_name}"; SERVER spans seen: ${servers.join(", ") || "none"}`,
+        pass: own.length > 0,
+        detail:
+          own.length > 0
+            ? `SERVER span "${j.expect.span_name}" found${tid ? " in this journey's trace" : ""}`
+            : elsewhere
+              ? `SERVER span "${j.expect.span_name}" exists, but not in this journey's trace (does the service accept the W3C traceparent header?)`
+              : `no SERVER span "${j.expect.span_name}"; SERVER spans seen: ${servers.join(", ") || "none"}`,
       });
     }
     if (j.expect.log_correlated && j.expect.span_name) {
-      const traceIds = new Set(cap.spans.filter((s) => s.kind === SERVER && s.name === j.expect.span_name).map((s) => s.traceId));
+      const traceIds = new Set(own.map((s) => s.traceId));
       const hits = cap.logs.filter((l) => l.traceId && traceIds.has(l.traceId)).length;
       checks.push({
         id: `${j.id}.log_correlated`,
@@ -267,7 +323,7 @@ export function evaluate(plan: VerifyPlan, cap: Captured, statuses: Record<strin
       });
     }
     if (j.expect.log_attributes?.length && j.expect.span_name) {
-      const traceIds = new Set(cap.spans.filter((s) => s.kind === SERVER && s.name === j.expect.span_name).map((s) => s.traceId));
+      const traceIds = new Set(own.map((s) => s.traceId));
       const records = cap.logs.filter((l) => l.traceId && traceIds.has(l.traceId));
       const want = j.expect.log_attributes;
       const full = records.find((r) => want.every((k) => k in r.attrs));
@@ -285,12 +341,20 @@ export function evaluate(plan: VerifyPlan, cap: Captured, statuses: Record<strin
     }
     if (j.expect.no_span_path_prefix) {
       const prefix = j.expect.no_span_path_prefix;
-      const leaked = cap.spans.filter((s) => s.kind === SERVER && (s.attrs["url.path"] ?? "").startsWith(prefix));
+      // url.path, or http.target in the older semantic conventions.
+      const pathOf = (s: (typeof cap.spans)[number]) => s.attrs["url.path"] ?? (s.attrs["http.target"] ?? "").split("?")[0];
+      const leaked = cap.spans.filter((s) => s.kind === SERVER && pathOf(s).startsWith(prefix));
+      const anyServer = cap.spans.some((s) => s.kind === SERVER);
       checks.push({
         id: `${j.id}.no_span`,
         required: true,
-        pass: leaked.length === 0,
-        detail: leaked.length === 0 ? `no SERVER span under ${prefix}` : `${leaked.length} SERVER span(s) under ${prefix}`,
+        // With no SERVER span at all, the absence proves nothing.
+        pass: anyServer && leaked.length === 0,
+        detail: !anyServer
+          ? "no SERVER span arrived at all, so the absence proves nothing"
+          : leaked.length === 0
+            ? `no SERVER span under ${prefix}`
+            : `${leaked.length} SERVER span(s) under ${prefix}`,
       });
     }
   }
@@ -322,11 +386,18 @@ export function evaluate(plan: VerifyPlan, cap: Captured, statuses: Record<strin
       checks.push({ id, required: true, pass: false, detail: `not exported ${where}` });
       continue;
     }
-    // Before the first journey, the latest export is the fullest; otherwise
-    // only the first export shows what the service recorded at startup.
-    const points = atStart ? exports[exports.length - 1] : exports[0];
+    // Before the first journey every export counts (each resource and scope
+    // gives its own entry); otherwise only the first export shows what the
+    // service recorded at startup.
+    const points = atStart ? exports.flat() : exports[0];
     const seen = new Map<string, number | null>();
-    for (const p of points) if (sr.attribute in p.attrs) seen.set(p.attrs[sr.attribute], p.value);
+    for (const p of points) {
+      if (!(sr.attribute in p.attrs)) continue;
+      const v = p.attrs[sr.attribute];
+      const prev = seen.get(v);
+      // Keep a non-zero (or non-number) value: one such point is enough to fail.
+      if (prev === undefined || prev === 0) seen.set(v, p.value);
+    }
     const missing = sr.values.filter((v) => !seen.has(v));
     const notZero = atStart ? sr.values.filter((v) => seen.has(v) && seen.get(v) !== 0) : [];
     const shown = sr.values
@@ -350,7 +421,8 @@ export function evaluate(plan: VerifyPlan, cap: Captured, statuses: Record<strin
     checks.push({
       id: "logs.trace_id",
       // With no log records at all there is nothing to judge: report it, but
-      // do not fail the run on it. A record without a trace id does fail.
+      // do not fail the run on it. Otherwise one record with a trace id is
+      // enough here: the journeys' log_correlated checks are the strict ones.
       required: cap.logs.length > 0,
       pass: withTrace > 0,
       detail:
@@ -360,6 +432,54 @@ export function evaluate(plan: VerifyPlan, cap: Captured, statuses: Record<strin
     });
   }
   return checks;
+}
+
+// --------------------------------------------------- the application jar
+
+// The entry names of a zip (jar) file, from its central directory.
+export function zipEntries(buf: Uint8Array): string[] {
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65_557); i--) {
+    if (dv.getUint32(i, true) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) throw new Error("not a zip file");
+  const count = dv.getUint16(eocd + 10, true);
+  let off = dv.getUint32(eocd + 16, true);
+  const names: string[] = [];
+  const dec = new TextDecoder();
+  for (let n = 0; n < count; n++) {
+    if (dv.getUint32(off, true) !== 0x02014b50) throw new Error("bad zip central directory");
+    const nameLen = dv.getUint16(off + 28, true);
+    const extraLen = dv.getUint16(off + 30, true);
+    const commentLen = dv.getUint16(off + 32, true);
+    names.push(dec.decode(buf.subarray(off + 46, off + 46 + nameLen)));
+    off += 46 + nameLen + extraLen + commentLen;
+  }
+  return names;
+}
+
+const CUSTOMIZER_SERVICES = "META-INF/services/io.opentelemetry.sdk.autoconfigure.spi.AutoConfigurationCustomizerProvider";
+
+// On the agent path the application jar carries the API only: the agent
+// gives the SDK, and the extension is a jar of its own.
+export function artifactCheck(names: string[], artifact: string): Check {
+  const sdk = names.filter((n) => /(^|\/)opentelemetry-sdk[^/]*\.jar$/.test(n));
+  const services = names.filter((n) => n === CUSTOMIZER_SERVICES || n.endsWith(`/${CUSTOMIZER_SERVICES}`));
+  const problems = [
+    ...(sdk.length ? [`SDK jars: ${sdk.map((n) => n.split("/").pop()).join(", ")}`] : []),
+    ...(services.length ? [`an extension services file: ${services.join(", ")}`] : []),
+  ];
+  return {
+    id: "artifact.no_sdk",
+    required: true,
+    pass: problems.length === 0,
+    detail:
+      problems.length === 0 ? `${artifact} holds no OpenTelemetry SDK jar and no extension` : `${artifact} holds ${problems.join("; ")}`,
+  };
 }
 
 // ------------------------------------------------------- the fixture collector
@@ -461,6 +581,12 @@ async function ensureJavaAgent(version: string, cacheDir: string): Promise<{ jar
 // JAVA_TOOL_OPTIONS reaches every JVM the command starts, whatever form the
 // command has (java -jar, a start script, mvn spring-boot:run).
 export function javaToolOptions(agentJar: string, extensions: string[], existing?: string): string {
+  // The JVM splits JAVA_TOOL_OPTIONS on white space, and the extension list on commas.
+  for (const p of [agentJar, ...extensions]) {
+    if (/\s/.test(p) || (p !== agentJar && p.includes(","))) {
+      throw new Error(`the path ${p} has a space or a comma, which JAVA_TOOL_OPTIONS cannot carry: use a path without them`);
+    }
+  }
   const parts = [existing?.trim(), `-javaagent:${agentJar}`];
   if (extensions.length > 0) parts.push(`-Dotel.javaagent.extensions=${extensions.join(",")}`);
   return parts.filter(Boolean).join(" ");
@@ -518,20 +644,35 @@ export function startService(command: string, cwd: string, env: NodeJS.ProcessEn
   }
 }
 
+// Signals the service's whole process group, and waits until every process
+// in it has gone: a launcher such as mvn can exit before the JVM it forked.
 export async function stopService(proc: ChildProcess, ms: number): Promise<void> {
-  if (proc.exitCode !== null || proc.signalCode !== null || !proc.pid) return;
-  const exited = new Promise<boolean>((res) => proc.once("exit", () => res(true)));
+  if (!proc.pid) return;
+  const pgid = proc.pid;
+  const alive = () => {
+    try {
+      process.kill(-pgid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const signal = (sig: NodeJS.Signals) => {
     try {
-      process.kill(-proc.pid!, sig); // the whole group
+      process.kill(-pgid, sig);
     } catch {
       // the group is gone
     }
   };
+  if (!alive()) return;
   signal("SIGTERM"); // lets the SDK flush
-  const done = await Promise.race([exited, sleep(ms).then(() => false)]);
-  if (!done) signal("SIGKILL");
-  await sleep(200);
+  const end = Date.now() + ms;
+  while (alive() && Date.now() < end) await sleep(100);
+  if (alive()) {
+    signal("SIGKILL");
+    const killEnd = Date.now() + 5_000;
+    while (alive() && Date.now() < killEnd) await sleep(100);
+  }
 }
 
 // ------------------------------------------------------- journey chaining
@@ -587,9 +728,36 @@ export async function main(argv: string[]): Promise<number> {
     return 2;
   }
   const planPath = resolve(flags.plan);
-  const plan = JSON.parse(readFileSync(planPath, "utf-8")) as VerifyPlan;
   const outPath = resolve(flags.out);
-  const workDir = join(dirname(outPath), "otel-observability-verify-run");
+  // An evidence file from an earlier run must not outlive this one.
+  rmSync(outPath, { force: true });
+  try {
+    const plan = JSON.parse(readFileSync(planPath, "utf-8")) as VerifyPlan;
+    const errs = validatePlan(plan);
+    if (errs.length) throw new Error(`the verify plan is not valid:\n- ${errs.join("\n- ")}`);
+    return await run(flags, plan, planPath, outPath);
+  } catch (err) {
+    // A run that stops early leaves a failed evidence file, never none.
+    const detail = err instanceof Error ? err.message : String(err);
+    const evidence = {
+      version: 1,
+      plugin_version: PLUGIN_VERSION,
+      started_at: new Date().toISOString(),
+      pass: false,
+      findings_count: 1,
+      checks: [{ id: "run.error", required: true, pass: false, detail }],
+    };
+    mkdirSync(dirname(outPath), { recursive: true });
+    writeFileSync(outPath, `${JSON.stringify(evidence, null, 2)}\n`);
+    throw err;
+  }
+}
+
+async function run(flags: Flags, plan: VerifyPlan, planPath: string, outPath: string): Promise<number> {
+  // One run directory for each evidence file, so several services do not
+  // overwrite each other.
+  const base = basename(outPath, ".json");
+  const workDir = join(dirname(outPath), base === "otel-observability-evidence" ? "otel-observability-verify-run" : `${base}-run`);
   mkdirSync(workDir, { recursive: true });
   const capturedFile = join(workDir, "captured.jsonl");
   writeFileSync(capturedFile, "");
@@ -608,9 +776,30 @@ export async function main(argv: string[]): Promise<number> {
   let javaAgent: Evidence["java_agent"];
   const statuses: Record<string, number> = {};
   let atStartText: string | undefined;
+  const traces: Record<string, string> = {};
+  let artifact: Check | undefined;
+  // Ctrl-C or a CI timeout: stop the service group and the collector first.
+  let interrupted = false;
+  const onSignal = (sig: NodeJS.Signals) => {
+    if (interrupted) return;
+    interrupted = true;
+    const stopAll = async () => {
+      if (svc) await stopService(svc, 5_000);
+      col.kill("SIGKILL");
+      process.exit(sig === "SIGINT" ? 130 : 143);
+    };
+    void stopAll();
+  };
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
   try {
     // The OTLP/HTTP receiver answers 405 to a GET: any answer means it is up.
-    await waitFor(async () => (await fetch(`http://127.0.0.1:${port}/v1/traces`)).status > 0, 20_000, "the fixture collector");
+    await waitFor(
+      async () => (await fetch(`http://127.0.0.1:${port}/v1/traces`, { signal: AbortSignal.timeout(2_000) })).status > 0,
+      20_000,
+      "the fixture collector",
+      () => (col.exitCode !== null ? `it exited with code ${col.exitCode}; see ${join(workDir, "collector.log")}` : undefined),
+    );
 
     const cwd = plan.start.cwd ? resolve(dirname(planPath), plan.start.cwd) : dirname(planPath);
     const agentEnv: Record<string, string> = {};
@@ -628,7 +817,7 @@ export async function main(argv: string[]): Promise<number> {
     }
     const base = plan.start.base_url.replace(/\/$/, "");
     // Another process on the service's address would answer in its place.
-    const taken = await fetch(base + plan.start.ready_path).then(
+    const taken = await fetch(base + plan.start.ready_path, { signal: AbortSignal.timeout(2_000) }).then(
       () => true,
       () => false,
     );
@@ -637,7 +826,8 @@ export async function main(argv: string[]): Promise<number> {
       plan.start.command,
       cwd,
       {
-        ...process.env,
+        // Not the caller's own OTEL_* settings: only the run configuration's.
+        ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("OTEL_"))),
         ...plan.start.env,
         ...agentEnv,
         // The Telemetry Interface: standard variables only.
@@ -655,12 +845,12 @@ export async function main(argv: string[]): Promise<number> {
       join(workDir, "service.log"),
     );
     await waitFor(
-      async () => (await fetch(base + plan.start.ready_path)).ok,
+      async () => (await fetch(base + plan.start.ready_path, { signal: AbortSignal.timeout(5_000) })).ok,
       (plan.start.ready_timeout_seconds ?? 60) * 1000,
       `the service at ${base}${plan.start.ready_path}`,
       () =>
-        svc && svc.exitCode !== null
-          ? `it exited with code ${svc.exitCode} before it was ready; see ${join(workDir, "service.log")}`
+        svc && (svc.exitCode !== null || svc.signalCode !== null)
+          ? `it exited (${svc.exitCode !== null ? `code ${svc.exitCode}` : svc.signalCode}) before it was ready; see ${join(workDir, "service.log")}`
           : undefined,
     );
 
@@ -695,7 +885,18 @@ export async function main(argv: string[]): Promise<number> {
         headers["Content-Type"] ??= "application/json";
       }
       const path = fill(j.request.path, vars) as string;
-      const res = await fetch(base + path, { method: j.request.method, headers, body });
+      // A trace of the journey's own, so its span and log checks look at
+      // this request only (W3C trace context, sampled).
+      const traceId = randomBytes(16).toString("hex");
+      traces[j.id] = traceId;
+      headers.traceparent = `00-${traceId}-${randomBytes(8).toString("hex")}-01`;
+      const res = await fetch(base + path, {
+        method: j.request.method,
+        headers,
+        body,
+        redirect: "manual",
+        signal: AbortSignal.timeout(30_000),
+      });
       statuses[j.id] = res.status;
       const text = await res.text();
       if (j.capture) {
@@ -713,14 +914,22 @@ export async function main(argv: string[]): Promise<number> {
       }
     }
     await sleep(2500); // at least two metric export intervals
+    if (plan.start.java_agent && plan.start.artifact) {
+      const jar = resolve(cwd, plan.start.artifact);
+      if (!existsSync(jar)) throw new Error(`start.artifact ${jar} does not exist: build it first`);
+      artifact = artifactCheck(zipEntries(readFileSync(jar)), plan.start.artifact);
+    }
   } finally {
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
     if (svc) await stopService(svc, 20_000);
     await sleep(500);
     await stop(col, 10_000);
   }
 
   const cap = parseCaptured(readFileSync(capturedFile, "utf-8"));
-  const checks = evaluate(plan, cap, statuses, atStartText === undefined ? undefined : parseCaptured(atStartText));
+  const checks = evaluate(plan, cap, statuses, atStartText === undefined ? undefined : parseCaptured(atStartText), traces);
+  if (artifact) checks.push(artifact);
   const failed = checks.filter((c) => c.required && !c.pass);
   const evidence: Evidence = {
     version: 1,

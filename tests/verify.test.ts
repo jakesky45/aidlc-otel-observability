@@ -1,7 +1,7 @@
 // Unit tests for the verify tool's checks. They use captured OTLP JSON lines
 // shaped like the collector's file exporter output, so they need no collector.
 import { describe, expect, test } from "bun:test";
-import { collectorConfig, evaluate, fill, JAVA_AGENT_DISTRO, javaAgentUrl, javaToolOptions, parseCaptured, pick, type VerifyPlan } from "../tools/otel-observability-verify.ts";
+import { artifactCheck, collectorConfig, evaluate, fill, JAVA_AGENT_DISTRO, javaAgentUrl, javaToolOptions, parseCaptured, pick, validatePlan, zipEntries, type VerifyPlan } from "../tools/otel-observability-verify.ts";
 
 const res = (name: string, ns = "orders") => ({
   attributes: [
@@ -357,5 +357,148 @@ describe("0.2.16: series before the first journey, and log attributes", () => {
     const c = logAttrs(logWith([]));
     expect(c.pass).toBe(false);
     expect(c.detail).toContain("attributes seen: none");
+  });
+});
+
+describe("0.2.17: the review fixes", () => {
+  const base: VerifyPlan = {
+    service: { name: "orders-api", namespace: "orders" },
+    start: { command: "true", base_url: "http://127.0.0.1:1", ready_path: "/" },
+    journeys: [{ id: "J1", request: { method: "POST", path: "/orders" }, expect: { span_name: "POST /orders" } }],
+  };
+
+  test("a valid plan has no errors", () => {
+    expect(validatePlan(base)).toEqual([]);
+  });
+
+  test("the plan is refused when a check would be silently left out", () => {
+    const bad: VerifyPlan = {
+      ...base,
+      start: { ...base.start, env: { OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "http://x" } },
+      journeys: [
+        { id: "J1", request: { method: "POST", path: "/orders" }, expect: { log_correlated: true } },
+        { id: "J1", request: { method: "GET", path: "/x" }, expect: { span_nmae: "GET /x" } as never },
+        { id: "J3", expect: { no_span_path_prefix: "/health" } } as never,
+      ],
+    };
+    const errs = validatePlan(bad).join("\n");
+    expect(errs).toContain("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT");
+    expect(errs).toContain("J1: log_correlated and log_attributes need span_name");
+    expect(errs).toContain("journey id J1 is used twice");
+    expect(errs).toContain('unknown expect key "span_nmae"');
+    expect(errs).toContain("J3: request needs method and path");
+  });
+
+  const A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const two: VerifyPlan = {
+    ...base,
+    journeys: [
+      { id: "J1", request: { method: "POST", path: "/orders" }, expect: { span_name: "POST /orders", log_correlated: true } },
+      { id: "J2", request: { method: "POST", path: "/orders" }, expect: { span_name: "POST /orders", log_correlated: true } },
+    ],
+  };
+  const spansAB = traces("orders-api", [
+    { name: "POST /orders", kind: 2, path: "/orders", traceId: A },
+    { name: "POST /orders", kind: 2, path: "/orders", traceId: B },
+  ]);
+
+  test("journeys with the same span name are judged on their own trace", () => {
+    // Only J1's request wrote a log line.
+    const checks = evaluate(two, parseCaptured(`${spansAB}\n${logs("orders-api", [A])}`), {}, undefined, { J1: A, J2: B });
+    expect(failed(checks)).toEqual(["J2.log_correlated"]);
+  });
+
+  test("a span outside the journey's trace does not count", () => {
+    const checks = evaluate(base, parseCaptured(spansAB), {}, undefined, { J1: "c".repeat(32) });
+    const c = checks.find((k) => k.id === "J1.span")!;
+    expect(c.pass).toBe(false);
+    expect(c.detail).toContain("not in this journey's trace");
+  });
+
+  test("no_span fails when no SERVER span arrived at all", () => {
+    const p: VerifyPlan = { ...base, journeys: [{ id: "J3", request: { method: "GET", path: "/health" }, expect: { no_span_path_prefix: "/health" } }] };
+    expect(evaluate(p, parseCaptured(""), {}).find((k) => k.id === "J3.no_span")!.pass).toBe(false);
+  });
+
+  test("no_span also sees the older http.target attribute", () => {
+    const p: VerifyPlan = { ...base, journeys: [{ id: "J3", request: { method: "GET", path: "/health" }, expect: { no_span_path_prefix: "/health" } }] };
+    const old = line({
+      resourceSpans: [
+        {
+          resource: res("orders-api"),
+          scopeSpans: [{ spans: [{ name: "GET", kind: 2, traceId: A, attributes: [{ key: "http.target", value: { stringValue: "/health?x=1" } }] }] }],
+        },
+      ],
+    });
+    expect(evaluate(p, parseCaptured(old), {}).find((k) => k.id === "J3.no_span")!.pass).toBe(false);
+  });
+
+  // A zip with a central directory only: zipEntries reads nothing else.
+  const zipOf = (names: string[]) => {
+    const enc = new TextEncoder();
+    const parts: Uint8Array[] = [];
+    let size = 0;
+    for (const n of names) {
+      const name = enc.encode(n);
+      const h = new Uint8Array(46 + name.length);
+      const dv = new DataView(h.buffer);
+      dv.setUint32(0, 0x02014b50, true);
+      dv.setUint16(28, name.length, true);
+      h.set(name, 46);
+      parts.push(h);
+      size += h.length;
+    }
+    const eocd = new Uint8Array(22);
+    const dv = new DataView(eocd.buffer);
+    dv.setUint32(0, 0x06054b50, true);
+    dv.setUint16(8, names.length, true);
+    dv.setUint16(10, names.length, true);
+    dv.setUint32(12, size, true);
+    dv.setUint32(16, 0, true);
+    const out = new Uint8Array(size + 22);
+    let o = 0;
+    for (const p of parts) {
+      out.set(p, o);
+      o += p.length;
+    }
+    out.set(eocd, o);
+    return out;
+  };
+
+  test("the application jar check passes with the API only", () => {
+    const names = zipEntries(zipOf(["BOOT-INF/lib/opentelemetry-api-1.68.0.jar", "BOOT-INF/classes/app/App.class"]));
+    expect(names).toHaveLength(2);
+    expect(artifactCheck(names, "target/app.jar").pass).toBe(true);
+  });
+
+  test("the application jar check fails on SDK jars and an extension services file", () => {
+    const c = artifactCheck(
+      zipEntries(
+        zipOf([
+          "BOOT-INF/lib/opentelemetry-sdk-trace-1.68.0.jar",
+          "BOOT-INF/classes/META-INF/services/io.opentelemetry.sdk.autoconfigure.spi.AutoConfigurationCustomizerProvider",
+        ]),
+      ),
+      "target/app.jar",
+    );
+    expect(c.pass).toBe(false);
+    expect(c.detail).toContain("opentelemetry-sdk-trace-1.68.0.jar");
+    expect(c.detail).toContain("extension services file");
+  });
+
+  test("JAVA_TOOL_OPTIONS refuses a path with a space", () => {
+    expect(() => javaToolOptions("/c/my agent.jar", [])).toThrow();
+    expect(() => javaToolOptions("/c/agent.jar", ["/w/a,b.jar"])).toThrow();
+  });
+});
+
+describe("0.2.17: the sensor reads every evidence file", () => {
+  test("a per-service evidence file is the sensor's to judge", () => {
+    expect(evidencePathFor("/r/otel-observability-evidence-orders-api.json")).toBe("/r/otel-observability-evidence-orders-api.json");
+  });
+  test("a run that stopped early fails the sensor", () => {
+    const r = judge({ checks: [{ id: "run.error", required: true, pass: false, detail: "the verify plan is not valid" }] });
+    expect(r.pass).toBe(false);
   });
 });

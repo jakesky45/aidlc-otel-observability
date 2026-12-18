@@ -33,9 +33,10 @@ telemetry of the service.
    attribute that is not in the contract, add it to the contract's
    **Signals** section. Give its name, its instrument, its unit and its
    attributes.
-3. **Mark the alerting metrics.** For each metric that an alarm or an SLO in
-   `monitoring-design.md` uses, mark it **alerting** in the contract's
-   **Signals** section. Give the attribute values that the alarm filters on
+3. **Mark the alerting counters.** For each business counter that an alarm
+   or an SLO in `monitoring-design.md` reads, mark it **alerting** in the
+   contract's **Signals** section. Do not mark the instrumentation's own
+   metrics (for example `http.server.request.duration`) alerting. Give the attribute values that the alarm filters on
    (for example `reason=store_full`) and name the alarm or the SLO that uses
    it. Code Generation records an alerting counter at 0 at startup with those
    attributes, so the alarm has data before the first event. Observability
@@ -46,8 +47,14 @@ telemetry of the service.
    when it loads an extension.
 4. **Check the SLIs.** Each SLI in `monitoring-design.md` must agree with the
    contract's **Service Level Indicators** section: the same target, the same
-   window and the same metric. If they do not agree, change the one that is
-   wrong and give the reason.
+   window and the same metric. If `monitoring-design.md` is wrong, change it.
+   If a confirmed contract value is wrong, do not change it yourself: ask
+   the person, and mark the new value **confirmed** only after they agree.
+   Availability is the requests without a 5xx status divided by all
+   requests, never 1 minus the 5xx share. A latency alarm uses a bucket
+   boundary of the duration histogram.
+   A metric that this step adds to the contract is owned by Observability
+   Verification.
 5. **Say what changed.** In the completion summary, add a line
    "Observability contract: {N} metrics marked alerting, {M} added" or
    "Observability contract: no change". If the contract changed after Code

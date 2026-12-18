@@ -11,36 +11,51 @@ from it.
 
 ## What it does
 
-1. **NFR Requirements** writes `otel-observability-contract.md` for each
-   service unit. The contract gives the service identity, the user journeys,
-   the telemetry interface (OTLP, endpoint from the environment, semantic
-   conventions), the signals for each journey and a RED baseline (rate,
-   errors, duration) for the service level indicators. The person confirms the journeys and the
-   targets.
-2. **Code Generation** reads the contract and the observability design, adds
-   a plan step **Instrument with OpenTelemetry**, and gives the developer the
-   instrumentation rules:
-   - only the OpenTelemetry API and SDK, no vendor SDK
-   - OTLP to a collector, with the endpoint from `OTEL_EXPORTER_OTLP_ENDPOINT`
-   - Java: the approach the NFR design chose; if none, the OpenTelemetry Java
-     agent (the Spring Boot starter only for a named reason, such as a native
-     image); `@WithSpan` and a `Meter` for journey steps and business metrics;
-     JSON logs with `trace_id` and `span_id`
-   - unit tests for the manual spans and metrics, with
-     `opentelemetry-sdk-testing`
+The plugin adds one step to seven AI-DLC stages, and one new stage.
 
-3. **Observability Verification** (a new stage, after Build and Test) runs
-   the built service against a fixture collector and proves the contract:
-   the service identity and the instrumentation that sent the telemetry,
-   the entry span of each journey, no span for a journey that is not
-   traced (for example the health probe), the declared metrics, a series
-   in the first export for each value of an alerting counter (add(0) at
-   startup), and log records that carry the trace id of their journey. For
-   the Java agent path, the tool attaches the agent version that the run
-   configuration pins. It writes
-   `otel-observability-evidence.json`. The advisory sensor
+1. **Domain Design** keeps request counts, errors, durations and health out
+   of the domain components: the instrumentation and the framework give them.
+2. **NFR Requirements** writes `otel-observability-contract.md` for each
+   service unit: the service identity, the telemetry interface (OTLP,
+   endpoint from the environment, semantic conventions), the user journeys,
+   the signals and log fields of each journey, the alerting counters, and
+   RED service level indicators. The person confirms the journeys and the
+   targets. It also records the instrumentation approach.
+3. **NFR Design** decides who tests each telemetry criterion: Observability
+   Verification or the build's tests.
+4. **Infrastructure Design** marks the counters that an alarm or an SLO
+   reads as alerting, and keeps the SLIs in step with the contract.
+5. **Code Generation** adds a plan step **Instrument with OpenTelemetry**
+   and gives the developer the rules: the OpenTelemetry API only, no vendor
+   SDK; OTLP with the endpoint from `OTEL_EXPORTER_OTLP_ENDPOINT`; for Java,
+   the OpenTelemetry Java agent (or the Spring Boot starter for a named
+   reason); `add(0)` at startup for each alerting counter; one sampler for
+   untraced paths; log fields as key-value pairs; no raw request values in
+   telemetry.
+6. **Build and Test** hands the targets that need exported telemetry to
+   Observability Verification.
+7. **Observability Verification** (the new stage, after Build and Test)
+   runs the built service against a fixture collector and proves the
+   contract. The checks are:
+   - the service identity, and on the Java agent path that all telemetry
+     came from the pinned agent
+   - the HTTP status and the entry span of each journey, in a trace of the
+     journey's own
+   - no span for a journey that is not traced (for example the health
+     probe)
+   - the declared metrics, and each value of an alerting counter at 0
+     before the first journey
+   - log records with the trace id and the log fields of their journey
+   - on the Java agent path, no SDK jar and no extension in the application
+     jar
+   It writes `otel-observability-evidence.json`. The advisory sensor
    `otel-contract-signals` reports each failed check; a team can make it a
    gate.
+8. **Observability Setup** checks each alarm, SLO and query against the
+   contract: names, availability, latency buckets and missing data.
+
+The plugin also adds rows to `/aidlc --doctor`: the installed files, and the
+place of each plugin step in its stage.
 
 Core AI-DLC does not do step 2 today: `code-generation` does not read
 `observability-design`. This plugin adds that input.
@@ -49,6 +64,35 @@ The contract names no vendor and no backend. It states only the interface
 the service gives to the platform. The real collector belongs to the
 platform and is not a requirement of the service. Observability
 Verification uses a collector that this plugin supplies as a test fixture.
+
+## Requirements
+
+- AI-DLC 2.12.0 or later (`core@>=2.12.0` in the manifest), with Claude
+  Code. CI tests AI-DLC 2.12.0, on each push and each night.
+- [Bun](https://bun.sh) on the `PATH`: the tool and the sensor run with it.
+- macOS or Linux, on arm64 or x64. The fixture collector has no build for
+  other systems here.
+- For Java services: Java and `tar`.
+- Network access on the first verification, to github.com for the
+  collector (about 45 MB) and to repo1.maven.org for the Java agent (about
+  25 MB). Both are checked against their SHA-256 and cached in
+  `~/.cache/aidlc-otel-observability/`.
+- A free local port for the service under test.
+
+## Install
+
+Build the plugin, then compose it into a project that has AI-DLC:
+
+```bash
+git clone https://github.com/jakesky45/aidlc-otel-observability otel-observability
+cd otel-observability
+bun <aidlc-tools>/aidlc-plugin-build.ts . claude
+AIDLC_PLUGIN_ROOT=$PWD/dist/claude AIDLC_PROJECT_DIR=<your-project> AIDLC_HARNESS_DIR=.claude \
+  bun dist/claude/hooks/compose.ts
+```
+
+`<aidlc-tools>` is the `.claude/tools` directory of an AI-DLC install. Then
+run `/aidlc --doctor` in the project: the plugin's rows must all pass.
 
 ## The fixture collector
 
@@ -95,40 +139,46 @@ Step 5b of NFR Requirements gives the same IDs.
 
 ```text
 .aidlc-plugin/plugin.json                        # manifest
+contributions/inception/domain-design.md         # Step 4b: no telemetry components
 contributions/construction/nfr-requirements.md   # Step 5b: write the contract
 contributions/construction/nfr-design.md         # Step 1b: who tests the telemetry
-contributions/construction/infrastructure-design.md # Step 5b: mark alerting metrics
-contributions/construction/code-generation.md    # Step 1b: read it; Step 4b: instrument
+contributions/construction/infrastructure-design.md # Step 5b: alerting counters, SLIs
+contributions/construction/code-generation.md    # Step 1b: read it; 3b: rules; 5b: summary
 contributions/construction/build-and-test.md     # Step 1b: OTLP targets go to verification
+contributions/operation/observability-setup.md   # Step 3b: rules against the contract
 stages/construction/otel-observability-verify.md # the verification stage
 sensors/aidlc-otel-contract-signals.md           # advisory sensor manifest
 tools/otel-observability-verify.ts               # fixture collector + checks
 tools/aidlc-sensor-otel-contract-signals.ts      # the sensor script
+tools/otel-observability-doctor.ts               # rows for /aidlc --doctor
 memory/templates/otel-observability-contract.md  # the contract's sections
 memory/templates/otel-observability-verification.md
-tests/verify.test.ts                             # unit tests (no collector needed)
+tests/verify.test.ts                             # unit tests of the checks
+tests/process.test.ts                            # starting and stopping the service
+tests/composed.test.ts                           # the plugin composed into AI-DLC
+tests/e2e/                                       # negative cases and the matrix
+tests/fixtures/                                  # the fixture app and the sampler extension
+docs/readiness.md                                # what must be true before 1.0
 ```
-
-## Supported AI-DLC versions
-
-AI-DLC 2.12.0 or later (`core@>=2.12.0` in the manifest). CI tests each
-push and each night against the latest AI-DLC release and the one before it.
 
 ## Build and test
 
-You need [Bun](https://bun.sh) and a local build of AI-DLC
-(`bun scripts/package.ts` in a clone of aidlc-workflows). Set `TOOLS` to its
+You need [Bun](https://bun.sh) and an AI-DLC install. Set `TOOLS` to its
 tools directory, for example `../aidlc-workflows/dist/claude/.claude/tools`.
+Build before you test: `tests/composed.test.ts` composes the build into a
+copy of AI-DLC, which it finds at `AIDLC_DIST` (default
+`../aidlc-workflows/dist/claude`). Without them its tests are skipped; set
+`OTEL_PLUGIN_REQUIRE_COMPOSED=1` to make that a failure, as CI does.
 
 ```bash
-bun test tests/
 bun $TOOLS/aidlc-plugin-validate.ts .
 bun $TOOLS/aidlc-plugin-build.ts . claude
+OTEL_PLUGIN_REQUIRE_COMPOSED=1 bun test tests/
 bun $TOOLS/aidlc-plugin-test.ts . --install <project-with-aidlc> --harness claude
 ```
 
-The test composes the plugin into a copy of the project. It does not change
-the project.
+The last command composes the plugin into a copy of the project. It does
+not change the project.
 
 The negative test proves that the verify tool's checks catch faults. It
 needs Java 21 and Maven, and it downloads the fixture collector on its first
@@ -144,7 +194,7 @@ instrumentation versions, and logs every result. Leave it running, then read
 the summary:
 
 ```bash
-caffeinate -i bun tests/e2e/matrix.ts --rounds 50
+bun tests/e2e/matrix.ts --rounds 50     # on macOS: caffeinate -i bun ...
 bun tests/e2e/matrix.ts --summary
 ```
 
@@ -152,7 +202,14 @@ bun tests/e2e/matrix.ts --summary
 
 ## Not done yet
 
-- Dashboards and alarms made from the contract at Observability Setup.
+- Checks of metric units and instrument types, and of attributes that must
+  be absent.
+- Journeys that are not HTTP (message topics, scheduled jobs).
+- Gradle forms of the build rules.
 - Other runners (a container, a microVM, Lambda). The tool runs the service
   as a local process today.
 - Languages other than Java, tested.
+
+## License
+
+MIT No Attribution (MIT-0), the same as AI-DLC. See `LICENSE`.

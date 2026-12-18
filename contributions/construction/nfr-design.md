@@ -40,5 +40,13 @@ inside the test suite. It repeats Observability Verification with a weaker
 stand-in, and with the Java agent the build's tests do not run the agent, so
 they cannot see its spans.
 
+Read the instrumentation approach in `tech-stack-decisions.md` (the Java
+agent or the Spring Boot starter) before you give owners: with the starter,
+the build's tests can also see the entry spans.
+
 In `observability-design.md`, give each telemetry acceptance criterion its
-owner: Observability Verification or the build's tests.
+owner: Observability Verification or the build's tests. Give Observability
+Verification only criteria that its verify plan can state: the service
+identity, entry spans, untraced paths, metric names, alerting series at 0,
+log trace ids and log fields, and the application jar on the agent path.
+Give any other telemetry criterion to the build's tests.

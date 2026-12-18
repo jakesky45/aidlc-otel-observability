@@ -26,14 +26,17 @@ pass on a good one.
 |---|---|---|
 | good | none | nothing |
 | wrong-service-name | the run configuration gives another `service.name` | `identity.service.name` |
-| no-entry-span | the Spring MVC instrumentation is off | `J1.span`, `J1.log_correlated`, `J2.span`, `metric.http.server.request.duration`, `logs.trace_id` |
-| uncorrelated-logs | J1 logs outside the request's trace | `J1.log_correlated`, `logs.trace_id` |
+| no-entry-span | the Spring MVC instrumentation is off | `J1.span`, `J1.log_correlated`, `J1.log_attributes`, `J2.span`, `J3.no_span` (no SERVER span arrived, so the absence proves nothing), `metric.http.server.request.duration`, `logs.trace_id` |
+| uncorrelated-logs | J1 logs outside the request's trace | `J1.log_correlated`, `J1.log_attributes`, `logs.trace_id` |
+| no-log-fields | the run configuration turns off the capture of log key-value pairs | `J1.log_attributes` |
+| wrong-namespace | the run configuration gives another `service.namespace` | `identity.service.namespace` |
 | traced-health | health probes are traced | `J3.no_span` |
-| no-zero-init | the alerting counter is not recorded at startup | `metric.fixture.items.rejected` |
+| no-zero-init | the alerting counter is not recorded at startup | `metric.fixture.items.rejected`, `metric.fixture.items.rejected.series` |
+| nonzero-at-start | the alerting counter is 1 before the first journey | `metric.fixture.items.rejected.series` |
 | agent-good | none, with the Java agent and the sampler extension | nothing |
 | agent-no-extension | the Java agent runs without the sampler extension | `J3.no_span` |
-| agent-no-zero-init | with the Java agent, the alerting counter is not recorded at startup | `metric.fixture.items.rejected` |
-| agent-and-starter | the plan says the Java agent, but the build also has the Spring Boot starter | `identity.instrumentation` |
+| agent-no-zero-init | with the Java agent, the alerting counter is not recorded at startup | `metric.fixture.items.rejected`, `metric.fixture.items.rejected.series` |
+| agent-and-starter | the plan says the Java agent, but the build also has the Spring Boot starter | `identity.instrumentation`, `artifact.no_sdk` |
 
 Not a runtime check: hand-written RED counters (for example an
 `http_requests_total` counter next to `http.server.request.duration`). A
@@ -65,7 +68,9 @@ expected, with the starter and with the Java agent 2.34.0. Third run,
 17 Dec 2026, plugin 0.2.12: the agent cases now attach the agent through
 `start.java_agent` (the tool gets it from Maven Central and checks its
 SHA-256); 10 of 10 cases behaved as expected, with the new
-agent-and-starter case.
+agent-and-starter case. Fourth run, 18 Dec 2026, plugin 0.2.17: 13 of
+13 cases behaved as expected, with the new no-log-fields, wrong-namespace
+and nonzero-at-start cases, the series checks and `artifact.no_sdk`.
 
 - [x] Step 1 done.
 
@@ -106,6 +111,9 @@ Three or four AI-DLC runs with no hand fixes. Vary the service, the scope
 (`mvp` and `feature` at least) and include one brownfield run. Record each
 run below: the plugin version, the result and the gaps it found.
 
+Each run below is a local run in a scratch project; its project files are
+not published.
+
 | Run | Plugin | Scope | Result | Gaps found |
 |---|---|---|---|---|
 | orders-api | 0.1.1 to 0.2.2 | mvp | PASS after hand fixes | contract written before alarms (0.2.3); OTLP targets unowned in Build and Test (0.2.4) |
@@ -121,7 +129,7 @@ A GitHub Actions workflow runs the unit tests, `aidlc-plugin-validate`,
 Linux.
 
 Workflow: `.github/workflows/ci.yml`. Job `plugin` installs AI-DLC 2.12.0
-and 2.11.5 (signed releases, attestation checked), makes a scratch project
+(signed release, attestation checked), makes a scratch project
 with `aidlc config`, runs `aidlc plugin validate`, `test` and `build` as the
 authoring guide says, then `bun test tests/` on that install. Job `negative`
 runs the negative cases on Linux. It also runs nightly.
@@ -146,10 +154,12 @@ then the latest and the one before it.
 
 ## 5. Compatibility with AI-DLC and the collector
 
-The plugin adds fragments at numbered steps of core stages
-(`nfr-requirements` after step 5, `infrastructure-design` after step 5,
-`code-generation` after steps 1 and 4, `build-and-test` after step 1). If
-core renumbers a step, a fragment can land in the wrong place.
+The plugin adds fragments at numbered steps of seven core stages: Domain
+Design, NFR Requirements, NFR Design, Infrastructure Design, Code Generation
+(after step 1, before step 4 and after step 5), Build and Test and
+Observability Setup.
+`/aidlc --doctor` and `tests/composed.test.ts` list each place. If core
+renumbers a step, a fragment can land in the wrong place.
 
 - CI composes the plugin against the latest AI-DLC release and the one
   before it.
@@ -162,13 +172,16 @@ Done in 0.2.6:
   fails when a plugin step lands after its stage's Completion Handoff, the
   same check as AI-DLC's reference plugin `test-pro`. It runs with
   `bun test tests/`.
-- `tools/otel-observability-doctor.ts` adds 14 rows to `/aidlc --doctor`:
+- `tools/otel-observability-doctor.ts` adds rows to `/aidlc --doctor`
+  (20 rows in 0.2.17):
   the installed stage, sensor and tools, each plugin step and its place, and
   Java and `tar` (advisory).
 
 Evidence: 17 Dec 2026, AI-DLC 2.12.1 preview (90597cb): 25 tests pass; the
 doctor shows 14 `ok` rows; the placement check reports a step put after
-Completion Handoff. Still to do: the CI matrix (latest and latest-1).
+Completion Handoff. CI tests AI-DLC 2.12.0, the only supported release
+today; when the next stable release comes, CI tests it and the one before
+it.
 
 ## 6. Cost
 
@@ -195,8 +208,7 @@ without the plugin for a measured figure.
 
 A short summary with the evidence from this file on RFC #3343. Ask for
 stable anchors (or named anchors) for the fragments, and where third-party
-plugins are listed. This is a public post: it waits for the owner's
-approval.
+plugins are listed.
 
 ## After 1.0: candidates
 
@@ -208,8 +220,9 @@ approval.
   contract's alerting metrics. CloudWatch first.
 - A verify journey that drives each alerting counter (for example a
   reservation beyond the stock, answered 409), and a check that the counter
-  is at least 1 after it. Today the tool checks that a metric exists, not
-  its value, so the increase is proven only by unit tests.
+  is at least 1 after it. Today the `series` check proves each value at 0
+  before the first journey, but not the increase, which only the unit tests
+  prove.
 - At NFR Requirements, ask which business volumes matter (demand counters,
   an early-warning stock gauge), with the cardinality caution.
 - Not a candidate: a wrapper library around the OpenTelemetry API. Code

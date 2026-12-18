@@ -3,6 +3,53 @@
 Each release says what changed and why. Most changes came from a real
 AI-DLC run that found a gap.
 
+## 0.2.17 (18 Dec 2026)
+
+Found by a full review of the code, the stage texts and the outputs of the
+parking-permits and stock-replenishment runs.
+
+- Observability Verification, plan checks: the tool rejects a plan before it
+  starts anything when the plan sets `OTEL_EXPORTER_OTLP_*` or an
+  `*_EXPORTER` key in `start.env`, has no journeys or a duplicate id, has a
+  journey without a request method or path, has an unknown `expect` key, a
+  log check without `span_name`, an `expect` that checks nothing, or a bad
+  `series` entry. Why: such a plan passed or failed for the wrong reason.
+- Observability Verification, journeys: the tool sends a W3C `traceparent`
+  header with each journey and reads only that journey's trace. Why: spans
+  were matched by name, so a span of another request could pass a journey.
+- Observability Verification, `no_span`: it also reads `http.target`, and it
+  fails when no SERVER span arrived at all. Why: with no spans, the absence
+  of a health span proved nothing.
+- Observability Verification, new `start.artifact` and the check
+  `artifact.no_sdk`: the application jar must not hold an
+  `opentelemetry-sdk` jar or an extension's services file. Why: the
+  parking-permits jar held the extension classes, and no build check found
+  it.
+- Observability Verification, runs: the tool deletes old evidence first and
+  writes evidence with a `run.error` check when it stops on an error; it
+  strips `OTEL_*` from its own environment, does not follow redirects, uses
+  timeouts on each request, stops the whole process group of the service,
+  and stops the service and the collector on SIGINT and SIGTERM. Plans and
+  evidence can be named per service; the sensor reads every evidence file.
+- Code Generation: the rules now go into the delegation prompt of step 4
+  (before step 4, not after it); a new step after step 5 writes a Telemetry
+  section in the code summary (journeys, spans, metrics, log fields, run
+  settings, a local start command and the jar path). New rule: no raw
+  request values in telemetry. Why: in the runs, the rules came after the
+  code was written, and verification took the start command from the
+  Dockerfile.
+- NFR Requirements, Infrastructure Design and the contract template: one
+  meaning of an alerting counter (a business counter that an alarm or an
+  SLO reads, never an instrumentation metric); availability as non-5xx
+  over all answered requests; latency targets on histogram bucket
+  boundaries; a new Log fields line; a target from an earlier stage is
+  confirmed with its source, a new one is proposed. Why: the runs defined
+  alerting in three ways and wrote availability as 1 minus 5xx over all.
+- New Observability Setup contribution: names match the contract,
+  availability and latency as above, the meaning of missing data, no
+  collector configuration in the service repository.
+- README: requirements, install, and build and test sections.
+
 ## 0.2.16 (18 Dec 2026)
 
 Found by the parking-permits run (mvp, new service, Java agent).

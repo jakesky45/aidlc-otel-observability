@@ -29,6 +29,7 @@ import org.springframework.web.bind.annotation.RestController;
  *   uncorrelated-logs  J1 logs on a new thread, outside the request's trace
  *   traced-health      health probes are traced (see the health-sampler module)
  *   no-zero-init       the alerting counter is not recorded at startup
+ *   nonzero-at-start   the alerting counter starts at 1, not 0
  * The run configuration faults (wrong service name, no entry spans, no agent
  * extension) are set in the verify plans, not here.
  *
@@ -49,7 +50,9 @@ public class FixtureApp {
     public FixtureApp(OpenTelemetry openTelemetry) {
         rejected = openTelemetry.getMeter("fixture").counterBuilder("fixture.items.rejected")
                 .setDescription("Item creations rejected").setUnit("{item}").build();
-        if (!FAULT.equals("no-zero-init")) {
+        if (FAULT.equals("nonzero-at-start")) {
+            rejected.add(1, FULL);
+        } else if (!FAULT.equals("no-zero-init")) {
             rejected.add(0, FULL); // alerting: the alarm has data before the first rejection
         }
     }
@@ -72,7 +75,8 @@ public class FixtureApp {
             Thread t = new Thread(() -> LOG.info("item created id={}", id));
             t.start();
         } else {
-            LOG.info("item created id={}", id);
+            // The contract's log field: outcome, as a key-value pair.
+            LOG.atInfo().addKeyValue("outcome", "created").log("item created id={}", id);
         }
         return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("id", id));
     }

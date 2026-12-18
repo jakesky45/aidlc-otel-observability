@@ -41,8 +41,11 @@ outputs: otel-observability-verification.md, otel-observability-evidence.json, o
 MANDATORY: Follow stage-protocol.md for approval gates, question format, and completion messages.
 
 Runs the built service against the plugin's fixture collector and proves
-that it meets its observability contract: the service identity, the entry
-span of each journey, the declared metrics, and trace ids on log records.
+that it meets its observability contract: the service identity and the
+instrumentation that sent the telemetry, the entry span of each journey in
+that journey's own trace, untraced paths, the declared metrics, the alerting
+series at 0 before the first journey, trace ids and fields on log records,
+and on the Java agent path the contents of the application jar.
 
 The fixture collector is a test fixture of this plugin (the core `otelcol`
 distribution at a pinned version, checked against its published SHA-256).
@@ -55,34 +58,40 @@ Telemetry Interface: OTLP to the endpoint in `OTEL_EXPORTER_OTLP_ENDPOINT`.
 
 For each unit of work that has `otel-observability-contract.md` (under
 `<record>/construction/{unit-name}/nfr-requirements/`), read the contract and
-the unit's `code-summary.md` (its Telemetry section gives the run settings).
-Read the build-and-test summary to find the built artefact and its start
-command. In its Target Verification Matrix, list the targets whose Owning
+the unit's `code-summary.md`. Its Telemetry section gives the run settings,
+the local start command (without the agent), the application jar and, with
+the Java agent, the agent version and the extension jars. Never take the
+start command from the Dockerfile or a start script: they can attach the
+agent a second time. In the build-and-test summary's Target Verification Matrix, list the targets whose Owning
 Stage is `otel-observability-verify`. This stage gives their verdicts.
 
 ### Step 2: Write the Verify Plan
 
 Write `otel-observability-verify-plan.json` to this stage's record dir. One
 plan covers one service. For several services, write one plan each, named
-`otel-observability-verify-plan-<service>.json`.
+`otel-observability-verify-plan-<service>.json`, and run each with its own
+evidence file, `otel-observability-evidence-<service>.json`.
 
 ```json
 {
   "service": { "name": "<service.name from the contract>", "namespace": "<service.namespace>" },
   "start": {
-    "command": "<the command that starts the built service>",
+    "command": "<the local start command from the code summary, without the agent>",
     "cwd": "<the workspace root, absolute>",
     "env": { "OTEL_SERVICE_NAME": "...", "OTEL_RESOURCE_ATTRIBUTES": "...", "SERVER_PORT": "<a free port>" },
     "base_url": "http://127.0.0.1:<that port>",
     "ready_path": "<the readiness path>",
-    "java_agent": { "version": "<the agent version the run configuration pins>", "extensions": ["<agent extension jar the build makes>"] }
+    "java_agent": { "version": "<the agent version the run configuration pins>", "extensions": ["<agent extension jar the build makes>"] },
+    "artifact": "<the application jar, on the agent path>"
   },
   "journeys": [
     { "id": "J1", "name": "...", "request": { "method": "POST", "path": "/orders", "body": {} },
       "capture": { "order_id": "id" },
-      "expect": { "span_name": "POST /orders", "status": 201, "log_correlated": true } },
+      "expect": { "span_name": "POST /orders", "status": 201, "log_correlated": true, "log_attributes": ["outcome"] } },
     { "id": "J2", "name": "...", "request": { "method": "GET", "path": "/orders/{{order_id}}" },
-      "expect": { "span_name": "GET /orders/{id}", "status": 200, "log_correlated": true } }
+      "expect": { "span_name": "GET /orders/{id}", "status": 200 } },
+    { "id": "J3", "name": "health probe", "request": { "method": "GET", "path": "/actuator/health" },
+      "expect": { "no_span_path_prefix": "/actuator/health", "status": 200 } }
   ],
   "metrics": ["http.server.request.duration", "orders.rejected"],
   "metrics_optional": [],
@@ -102,12 +111,25 @@ Rules:
   attaches it with `JAVA_TOOL_OPTIONS`. The check `identity.instrumentation`
   then proves that all telemetry came from the agent at that version, and
   from nothing else. Leave `java_agent` out for the Spring Boot starter.
+- On the Java agent path, also give `start.artifact`: the application jar,
+  relative to `cwd`. The check `artifact.no_sdk` fails when the jar holds an
+  OpenTelemetry SDK jar or the extension's `META-INF/services` file.
 - Put in `start.env` only the settings the run configuration gives the
-  service (for example `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`). The
-  tool sets the OTLP endpoint, the protocol and the exporters itself.
-- Add one journey for each journey in the contract that the built code
+  service (for example `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`, and
+  the log capture setting). The tool sets the OTLP endpoint, the protocol
+  and the exporters itself, and it refuses a plan that sets them. It does
+  not pass on `OTEL_*` variables from its own environment.
+- Set `start.ready_timeout_seconds` when the service needs more than 60
+  seconds to start. Use `request.headers` for a header that the request
+  needs (for example a test token).
+- Add one journey for each HTTP journey in the contract that the built code
   has. Use one valid request, from the functional design and the contract
-  summary. `expect.span_name` is the entry span name from the contract.
+  summary. `expect.span_name` is the entry span name from the contract. The
+  tool sends each request with a trace of its own (a W3C `traceparent`
+  header) and checks the journey's spans and logs in that trace only, so
+  several journeys can share a span name (for example a success and a
+  refusal on `POST /orders`). A journey that is not HTTP (a message topic
+  or a scheduled job) cannot be run by the tool: list it under `## Gaps`.
 - Make each journey a real success. When a request needs a value from an
   earlier response (for example the id of the order J1 created), capture it
   with `"capture": { "<name>": "<dot path>" }` and use `{{<name>}}` in the
@@ -117,24 +139,28 @@ Rules:
   id of that journey's own span, not just any trace id. When the contract
   says "none per call" (usual for a read or a probe), leave it out: the
   service is right not to log there.
-- When the contract names fields for that log line (for example the
-  outcome and the reason), add them as
-  `"log_attributes": ["outcome", "reason"]`, with the attribute keys the
-  code writes. The check `<journey>.log_attributes` needs one log record
+- When the contract's **Log fields** name keys for that log line (for
+  example `outcome` and `reason`), add them as
+  `"log_attributes": ["outcome", "reason"]`, with the keys the contract
+  names, not the keys the code happens to write. The check `<journey>.log_attributes` needs one log record
   with the journey's trace id that carries every key. Do not list a field
   the contract does not name.
 - For a journey the contract says is not traced (for example health
-  probes), use `"expect": { "no_span_path_prefix": "<path prefix>" }`.
+  probes), give its request (for example `GET /actuator/health`) and
+  `"expect": { "no_span_path_prefix": "<path>", "status": 200 }`, with no
+  `span_name`.
+- Set `"logs": { "require_trace_id": true }` for a service that logs.
 - `metrics` lists the metrics that the journeys exercise, and always
   `http.server.request.duration` for an HTTP service. An OpenTelemetry
-  counter is exported only after its first measurement, so a metric that
-  changes only on a path no journey takes (for example a "store full"
-  rejection counter) goes in `metrics_optional`. It is then reported, not
-  failed. Do not add code to the service only to make a metric appear.
+  counter is exported only after its first measurement, so a counter that
+  the contract does not mark alerting, and that changes only on a path no
+  journey takes (for example a cache-eviction counter), goes in
+  `metrics_optional`. It is then reported, not failed. Do not add code to
+  the service only to make a metric appear.
 - A metric that the contract marks **alerting** always goes in `metrics`,
   never in `metrics_optional`. The contract requires it from startup, so a
   clean run must export it.
-- For each alerting metric that the contract gives attribute values for,
+- For each alerting counter that the contract gives attribute values for,
   add one `series` entry: the metric, the attribute and every value the
   contract names. The tool reads the telemetry exported after the service
   is ready and before the first journey. The check `metric.<name>.series`
@@ -148,28 +174,39 @@ Run, from the workspace root:
 
 `bun {{HARNESS_DIR}}/tools/otel-observability-verify.ts --plan <record dir>/otel-observability-verify-plan.json --out <record dir>/otel-observability-evidence.json`
 
+For several services, run it once for each plan, with
+`--out <record dir>/otel-observability-evidence-<service>.json`.
+
 The first run downloads the fixture collector (about 45 MB), and for the
 Java agent path the agent (about 25 MB), to
 `~/.cache/aidlc-otel-observability/`. The tool prints one line for each
-check and writes the evidence file. Its logs and the captured telemetry are
-in `otel-observability-verify-run/` beside the evidence.
+check and writes the evidence file. Its logs, the captured telemetry and
+the telemetry exported before the first journey (`at-start.jsonl`) are in
+the run directory beside the evidence (`otel-observability-verify-run/`, or
+`otel-observability-evidence-<service>-run/`).
 
-If the tool cannot run (no network for the first download, the service does
-not start, a port is in use), say why and stop. Do not report a pass.
+If the tool cannot run (the plan is not valid, no network for the first
+download, the service does not start, a port is in use), it writes a failed
+evidence file with the check `run.error`. Say why and stop. Do not report a
+pass.
 
 ### Step 4: Write the Verification Report
 
 Write `otel-observability-verification.md` to this stage's record dir, with
 these sections:
 
-- `## Result`: PASS or FAIL, and the number of failed required checks.
+- `## Result`: PASS or FAIL, and the number of failed required checks. With
+  several services, give the result of each; the stage passes only when
+  every service passes.
 - `## Fixture Collector`: distribution, version and SHA-256 from the evidence.
 - `## Checks`: each check, its result and its detail, grouped by journey,
   then metrics, then service identity, then logs.
 - `## Targets`: each Build and Test target whose Owning Stage is
   `otel-observability-verify`, with its target ID, the checks that prove it,
   and exactly one verdict: `Met` when all those checks pass, `Not Met` when
-  one fails. Write "none" when Build and Test gave this stage no targets.
+  one fails, `Unverified` when no check proves it or its only check was not
+  observed. A `Not Met` or an `Unverified` target makes the result FAIL.
+  Write "none" when Build and Test gave this stage no targets.
 - `## Gaps`: each failed or not-observed check, what it means, and the
   stage that should fix it (usually Code Generation). Do not change the code
   in this stage.
@@ -191,8 +228,8 @@ artifacts, then report `--result revised` before re-presenting.
 ## Sensors
 
 `required-sections` checks the report's sections. `otel-contract-signals`
-(advisory) reads `otel-observability-evidence.json` and reports each failed
-required check. A team can make it a gate.
+(advisory) reads every `otel-observability-evidence*.json` and reports each
+failed required check. A team can make it a gate.
 
 ## Learn
 

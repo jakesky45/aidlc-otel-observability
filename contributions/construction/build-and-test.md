@@ -31,13 +31,18 @@ For each such target in the Target Verification Matrix, of a unit that has
   "Observability Verification, later in this plan, runs the service against
   a fixture collector and checks this target". It is never `Unverified` and
   never a failure here. Use the same rule as for a CI obligation that CI
-  Pipeline owns.
+  Pipeline owns. This is an exception to the rule that a deferred check
+  stays `Unverified` (Step 9, item 4) and to the rule that an applicable target
+  never uses `N/A` (Step 8): record `N/A` with this reason.
 - When the plan does not run `otel-observability-verify` (it is not listed,
   or its checkbox is `[S]`), the normal rules apply: the target is
   `Unverified`. Say in the summary that adding Observability Verification to
   the plan closes it.
 
-Only the targets that need an exported signal move. Unit tests and
+Only the targets that need an exported signal move, and only for HTTP
+journeys: the verify tool sends HTTP requests. A target of a journey that is
+not HTTP (a message topic or a scheduled job) stays here, under the normal
+rules. Unit tests and
 integration tests of the instrumentation (for example with an in-memory span
 exporter) are Build and Test's own targets: run them here and give their
 verdicts here.

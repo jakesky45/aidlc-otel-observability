@@ -46,6 +46,7 @@ export const TARGETS = [
   "construction/infrastructure-design",
   "construction/code-generation",
   "construction/build-and-test",
+  "operation/observability-setup",
 ];
 
 // The plugin's steps in a composed stage, and whether each is before the
