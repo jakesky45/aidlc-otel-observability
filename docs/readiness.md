@@ -71,7 +71,8 @@ agent-and-starter case.
 
 ## 2. Both instrumentation paths work
 
-Both AI-DLC runs so far chose the Spring Boot starter.
+The orders-api and stock-api runs chose the Spring Boot starter. The
+room-booking run chose the Java agent.
 
 - The agent cases of step 1 run the same app and contract with the
   OpenTelemetry Java agent 2.34.0 and the sampler extension.
@@ -87,8 +88,11 @@ Both AI-DLC runs so far chose the Spring Boot starter.
   at that version. Found before the room-booking run reached Code
   Generation: that service gets the agent only inside its image, so a
   local run had no agent jar.
-- Still to do: one AI-DLC run where the design chooses the agent (the
-  room-booking run, in progress).
+- Done: the room-booking run (18 Dec 2026, plugin 0.2.14 at verify) chose
+  the agent that its `Dockerfile` already attaches. Verify PASS, 19 of 19
+  checks, with `identity.instrumentation` at
+  `opentelemetry-java-instrumentation` 2.34.0 and `J5.no_span` from the
+  sampler extension.
 
 Evidence: 17 Dec 2026, plugin 0.2.6: agent-good PASS; agent-no-extension
 fails only `J3.no_span`; agent-no-zero-init fails only the alerting metric.
@@ -104,6 +108,7 @@ run below: the plugin version, the result and the gaps it found.
 |---|---|---|---|---|
 | orders-api | 0.1.1 to 0.2.2 | mvp | PASS after hand fixes | contract written before alarms (0.2.3); OTLP targets unowned in Build and Test (0.2.4) |
 | stock-api | 0.2.4 to 0.2.9 | mvp | PASS on the second verify run; two hand fixes | NFR Design proposed a stand-in OTLP receiver in the tests (0.2.7); verify required a log line on a read that correctly logs nothing (0.2.10). Right first time: the contract (alerting counter marked, SLIs with sources), the starter chosen for a named reason (Jib, no `-javaagent`), the untraced-health sampler (0.2.6), add(0), Build and Test handing OBS-EXPORT to verification (0.2.4). Infrastructure Design was skipped, so 0.2.3 is still untested. |
+| room-booking | 0.2.11 to 0.2.14 | feature, brownfield | PASS on the first verify run, 19 of 19 checks; no hand fix by a person. Not clean: the plugin changed during the run | The verify tool did not attach the agent that the image pins (0.2.12); service.name taken from the unit, not the existing service, and the health probe not listed as a journey (0.2.13); Spring Boot repackage put the `provided` SDK jars into the service jar, found and fixed by the developer agent in Code Generation (0.2.14). Open: the metric check proves only that a name is exported, so the zero series per reason were read by hand from `captured.jsonl`; the agent logs no line when it loads an extension. Right first time: the agent path chosen from the existing `Dockerfile`, the alerting counter with add(0) per reason, the alarm and SLIs carried into Infrastructure Design and Observability Setup, the extension jar with no SDK classes. |
 
 ## 4. CI on this repository
 
