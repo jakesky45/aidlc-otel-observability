@@ -31,8 +31,13 @@ from it.
 
 3. **Observability Verification** (a new stage, after Build and Test) runs
    the built service against a fixture collector and proves the contract:
-   the service identity, the entry span of each journey, the declared
-   metrics, and trace ids on log records. It writes
+   the service identity and the instrumentation that sent the telemetry,
+   the entry span of each journey, no span for a journey that is not
+   traced (for example the health probe), the declared metrics, a series
+   in the first export for each value of an alerting counter (add(0) at
+   startup), and log records that carry the trace id of their journey. For
+   the Java agent path, the tool attaches the agent version that the run
+   configuration pins. It writes
    `otel-observability-evidence.json`. The advisory sensor
    `otel-contract-signals` reports each failed check; a team can make it a
    gate.
@@ -42,8 +47,8 @@ Core AI-DLC does not do step 2 today: `code-generation` does not read
 
 The contract names no vendor and no backend. It states only the interface
 the service gives to the platform. The real collector belongs to the
-platform and is not a requirement of the service. Verification (planned for
-uses a collector that this plugin supplies as a test fixture.
+platform and is not a requirement of the service. Observability
+Verification uses a collector that this plugin supplies as a test fixture.
 
 ## The fixture collector
 

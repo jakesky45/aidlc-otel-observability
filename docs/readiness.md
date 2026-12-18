@@ -98,6 +98,8 @@ Evidence: 17 Dec 2026, plugin 0.2.6: agent-good PASS; agent-no-extension
 fails only `J3.no_span`; agent-no-zero-init fails only the alerting metric.
 The agent and the starter give the same span and metric names.
 
+- [x] Step 2 done.
+
 ## 3. Clean runs on varied intents
 
 Three or four AI-DLC runs with no hand fixes. Vary the service, the scope
