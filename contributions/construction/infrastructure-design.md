@@ -40,6 +40,10 @@ telemetry of the service.
    it. Code Generation records an alerting counter at 0 at startup with those
    attributes, so the alarm has data before the first event. Observability
    Verification always checks an alerting metric.
+   When a post-deploy check must prove that an agent extension loaded, check
+   what the extension does (for example no spans for the health path, or
+   the alerting series at 0), not a log line: the agent writes no log line
+   when it loads an extension.
 4. **Check the SLIs.** Each SLI in `monitoring-design.md` must agree with the
    contract's **Service Level Indicators** section: the same target, the same
    window and the same metric. If they do not agree, change the one that is

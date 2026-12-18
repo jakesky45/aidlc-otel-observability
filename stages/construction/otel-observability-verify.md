@@ -84,8 +84,9 @@ plan covers one service. For several services, write one plan each, named
     { "id": "J2", "name": "...", "request": { "method": "GET", "path": "/orders/{{order_id}}" },
       "expect": { "span_name": "GET /orders/{id}", "status": 200, "log_correlated": true } }
   ],
-  "metrics": ["http.server.request.duration"],
+  "metrics": ["http.server.request.duration", "orders.rejected"],
   "metrics_optional": [],
+  "series": [{ "metric": "orders.rejected", "attribute": "reason", "values": ["store_full"] }],
   "logs": { "require_trace_id": true }
 }
 ```
@@ -127,6 +128,11 @@ Rules:
 - A metric that the contract marks **alerting** always goes in `metrics`,
   never in `metrics_optional`. The contract requires it from startup, so a
   clean run must export it.
+- For each alerting metric that the contract gives attribute values for,
+  add one `series` entry: the metric, the attribute and every value the
+  contract names. The check `metric.<name>.series` passes only when the
+  first export of that metric has a series for each value, which proves the
+  add(0) at startup. Do not read the captured file by hand for this.
 - Never weaken an expectation to make a check pass.
 
 ### Step 3: Run the Verification

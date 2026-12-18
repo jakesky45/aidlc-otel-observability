@@ -3,6 +3,22 @@
 Each release says what changed and why. Most changes came from a real
 AI-DLC run that found a gap.
 
+## 0.2.15 (18 Dec 2026)
+
+- Observability Verification, new `series` in the verify plan: for an
+  alerting metric, the attribute values the contract names. The check
+  `metric.<name>.series` passes only when the first export has a series for
+  each value, which proves the add(0) at startup. Why: the room-booking run
+  could prove the zero series per reason only by reading the captured file
+  by hand; the metric check proved only that the name was exported.
+- Infrastructure Design: prove that an agent extension loaded by what it
+  does, not by a log line. Why: the agent writes no log line when it loads
+  an extension, so the room-booking run's post-deploy check could not be
+  seen.
+- NFR Requirements, Step 5: SLIs from the service's own metric count only
+  the requests it answered. The contract says so and names the check that
+  covers an outage.
+
 ## 0.2.14 (18 Dec 2026)
 
 - Code Generation, agent extension in a Spring Boot build: exclude the

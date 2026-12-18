@@ -59,7 +59,7 @@ export const CASES: Case[] = [
     name: "no-zero-init",
     what: "the alerting counter is not recorded at startup",
     env: { FIXTURE_FAULT: "no-zero-init" },
-    mustFail: ["metric.fixture.items.rejected"],
+    mustFail: ["metric.fixture.items.rejected", "metric.fixture.items.rejected.series"],
   },
   // The same app and contract with the OpenTelemetry Java agent instead of the starter.
   { name: "agent-good", what: "meets the contract with the Java agent", agent: true, extensions: [EXTENSION], mustFail: [] },
@@ -75,7 +75,7 @@ export const CASES: Case[] = [
     agent: true,
     extensions: [EXTENSION],
     env: { FIXTURE_FAULT: "no-zero-init" },
-    mustFail: ["metric.fixture.items.rejected"],
+    mustFail: ["metric.fixture.items.rejected", "metric.fixture.items.rejected.series"],
   },
   {
     name: "agent-and-starter",
@@ -129,6 +129,8 @@ export function planFor(c: Case, appDir: string = APP, otelVersion: string = FIX
     ],
     // fixture.items.rejected is alerting, so it is always required.
     metrics: ["http.server.request.duration", "fixture.items.rejected"],
+    // add(0) at start: the series is in the first export.
+    series: [{ metric: "fixture.items.rejected", attribute: "reason", values: ["full"] }],
     logs: { require_trace_id: true },
   };
 }

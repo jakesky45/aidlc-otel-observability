@@ -34,7 +34,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-export const PLUGIN_VERSION = "0.2.14";
+export const PLUGIN_VERSION = "0.2.15";
 // The fixture collector version. Move it on with plugin releases, after the
 // tests pass on the new version.
 export const PINNED_COLLECTOR_VERSION = "0.167.0";
@@ -76,6 +76,9 @@ export interface VerifyPlan {
   journeys: Journey[];
   metrics?: string[]; // metric names that must be exported: only those the journeys exercise
   metrics_optional?: string[]; // reported when absent, never failed (for example error-path counters)
+  // Series that must be in the first export of a metric: one per value of an
+  // attribute. This proves add(0) at start for an alerting counter.
+  series?: { metric: string; attribute: string; values: string[] }[];
   logs?: { require_trace_id?: boolean };
 }
 
@@ -109,6 +112,8 @@ interface Captured {
   resources: Record<string, string>[];
   spans: { name: string; kind: number; traceId: string; attrs: Record<string, string> }[];
   metricNames: Set<string>;
+  // Data points per metric, in export order (one entry per export line).
+  metricPoints: Map<string, { attrs: Record<string, string>; value: number | null }[][]>;
   logs: { traceId: string }[];
 }
 
@@ -134,7 +139,7 @@ function spanKind(k: unknown): number {
 }
 
 export function parseCaptured(jsonl: string): Captured {
-  const c: Captured = { resources: [], spans: [], metricNames: new Set(), logs: [] };
+  const c: Captured = { resources: [], spans: [], metricNames: new Set(), metricPoints: new Map(), logs: [] };
   for (const line of jsonl.split("\n")) {
     if (!line.trim()) continue;
     let doc: any;
@@ -153,7 +158,19 @@ export function parseCaptured(jsonl: string): Captured {
     }
     for (const rm of doc.resourceMetrics ?? []) {
       c.resources.push(attrMap(rm.resource?.attributes));
-      for (const sm of rm.scopeMetrics ?? []) for (const m of sm.metrics ?? []) c.metricNames.add(m.name);
+      for (const sm of rm.scopeMetrics ?? []) {
+        for (const m of sm.metrics ?? []) {
+          c.metricNames.add(m.name);
+          const body = m.sum ?? m.gauge ?? m.histogram ?? m.exponentialHistogram ?? {};
+          const points = (body.dataPoints ?? []).map((dp: any) => ({
+            attrs: attrMap(dp.attributes),
+            value: dp.asInt !== undefined ? Number(dp.asInt) : dp.asDouble !== undefined ? Number(dp.asDouble) : null,
+          }));
+          const list = c.metricPoints.get(m.name) ?? [];
+          list.push(points);
+          c.metricPoints.set(m.name, list);
+        }
+      }
     }
     for (const rl of doc.resourceLogs ?? []) {
       c.resources.push(attrMap(rl.resource?.attributes));
@@ -271,6 +288,31 @@ export function evaluate(plan: VerifyPlan, cap: Captured, statuses: Record<strin
       required: false,
       pass: cap.metricNames.has(m),
       detail: cap.metricNames.has(m) ? "exported" : "not exported (optional: no journey exercises it)",
+    });
+  }
+
+  for (const sr of plan.series ?? []) {
+    const first = cap.metricPoints.get(sr.metric)?.[0];
+    const id = `metric.${sr.metric}.series`;
+    if (!first) {
+      checks.push({ id, required: true, pass: false, detail: "not exported" });
+      continue;
+    }
+    const seen = new Map<string, number | null>();
+    for (const p of first) if (sr.attribute in p.attrs) seen.set(p.attrs[sr.attribute], p.value);
+    const missing = sr.values.filter((v) => !seen.has(v));
+    const shown = sr.values
+      .filter((v) => seen.has(v))
+      .map((v) => `${sr.attribute}=${v} (${seen.get(v)})`)
+      .join(", ");
+    checks.push({
+      id,
+      required: true,
+      pass: missing.length === 0,
+      detail:
+        missing.length === 0
+          ? `first export has ${shown}`
+          : `first export has no series for ${missing.map((v) => `${sr.attribute}=${v}`).join(", ")}${shown ? `; it has ${shown}` : ""}`,
     });
   }
 

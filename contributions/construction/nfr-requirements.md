@@ -84,7 +84,11 @@ service: Code Generation instruments the code from it.
    that an earlier stage already set (for example a response time in the
    intent or the requirements) and name where it came from. Only when no
    earlier stage set one, propose a starting target, for example 99.5% and
-   500 ms. Mark each target as **proposed**.
+   500 ms. Mark each target as **proposed**. These SLIs come from the
+   service's own metric, so they count only the requests that the service
+   answered: when the service is down they have no data. Say this in the
+   contract, and name the check that covers an outage (for example the
+   platform's health probe).
    Well-Architected: OPS02-BP01, PERF01-BP03, REL11-BP07.
 
 Present the journeys and the proposed targets to the person in the same

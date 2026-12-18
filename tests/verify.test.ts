@@ -234,3 +234,52 @@ describe("the Java agent path", () => {
     expect(() => javaAgentUrl("latest")).toThrow();
   });
 });
+
+describe("series in the first export (0.2.15)", () => {
+  const sum = (reasons: [string, number][]) =>
+    line({
+      resourceMetrics: [
+        {
+          resource: res("room-booking", "facilities"),
+          scopeMetrics: [
+            {
+              metrics: [
+                {
+                  name: "booking.cancellations.rejected",
+                  sum: {
+                    dataPoints: reasons.map(([r, v]) => ({
+                      attributes: [{ key: "reason", value: { stringValue: r } }],
+                      asInt: String(v),
+                    })),
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+  const p: VerifyPlan = {
+    service: { name: "room-booking", namespace: "facilities" },
+    start: { command: "true", base_url: "http://127.0.0.1:1", ready_path: "/" },
+    journeys: [],
+    series: [{ metric: "booking.cancellations.rejected", attribute: "reason", values: ["too_late", "not_found", "already_cancelled"] }],
+  };
+  const series = (jsonl: string) => evaluate(p, parseCaptured(jsonl), {}).find((c) => c.id === "metric.booking.cancellations.rejected.series")!;
+
+  test("passes when the first export has every value, and shows each value's number", () => {
+    const c = series(sum([["too_late", 0], ["not_found", 0], ["already_cancelled", 0]]));
+    expect(c.pass).toBe(true);
+    expect(c.detail).toContain("reason=not_found (0)");
+  });
+
+  test("fails when a value appears only in a later export (no add(0) at start)", () => {
+    const c = series([sum([["too_late", 0], ["already_cancelled", 0]]), sum([["too_late", 0], ["not_found", 1], ["already_cancelled", 0]])].join("\n"));
+    expect(c.pass).toBe(false);
+    expect(c.detail).toContain("reason=not_found");
+  });
+
+  test("fails when the metric is not exported", () => {
+    expect(series("").pass).toBe(false);
+  });
+});
