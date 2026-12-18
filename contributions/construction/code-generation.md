@@ -101,12 +101,24 @@ When the contract exists, also include these rules in the delegation prompt:
       same build, exclude each SDK artifact from `spring-boot-maven-plugin`,
       or build the extension in a module of its own. Add a build check that
       fails when an `opentelemetry-sdk` jar is in the application jar.
+      Compile the extension against the SDK version that the pinned agent
+      ships: import `io.opentelemetry.instrumentation:opentelemetry-instrumentation-bom`
+      at the agent's version (it imports the matching `opentelemetry-bom`).
+      With the Spring Boot parent, also set the `opentelemetry.version`
+      property to that SDK version, because the parent manages an older one.
     The agent has no setting that excludes a URL path. Do not use the
     agent's declarative configuration file for this while the agent's
     support for it is experimental: it also stops the standard `OTEL_*`
     variables from setting the SDK.
   - Log through SLF4J with Logback or Log4j 2, as JSON. Make sure each log
     line carries `trace_id` and `span_id`.
+  - When the contract names fields for a log line, write them as key-value
+    pairs (SLF4J `addKeyValue`). With Logback, the OTLP log records carry
+    them only when the run configuration sets
+    `OTEL_INSTRUMENTATION_LOGBACK_APPENDER_EXPERIMENTAL_CAPTURE_KEY_VALUE_PAIR_ATTRIBUTES=true`
+    (the agent and the starter read the same setting). Copy the name
+    exactly: the agent ignores a misspelt setting without an error, and the
+    console log still shows the fields.
 - For other languages, use the OpenTelemetry SDK of that language and follow
   the same rules.
 - Test the manual instrumentation in unit tests: use

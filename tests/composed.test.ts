@@ -47,7 +47,7 @@ describe.skipIf(!ready)("composed into AI-DLC", () => {
 
   for (const slug of TARGETS) {
     test(`${slug}: the plugin's steps land before Completion Handoff`, () => {
-      const text = readFileSync(join(project, ".claude", "aidlc-common", "stages", "construction", `${slug}.md`), "utf-8");
+      const text = readFileSync(join(project, ".claude", "aidlc-common", "stages", `${slug}.md`), "utf-8");
       const p = placement(text);
       expect(p.handoff).toBe(true);
       expect(p.steps).toBeGreaterThan(0);

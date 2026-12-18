@@ -34,7 +34,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-export const PLUGIN_VERSION = "0.2.15";
+export const PLUGIN_VERSION = "0.2.16";
 // The fixture collector version. Move it on with plugin releases, after the
 // tests pass on the new version.
 export const PINNED_COLLECTOR_VERSION = "0.167.0";
@@ -55,6 +55,9 @@ export interface Journey {
     no_span_path_prefix?: string; // no SERVER span may have a url.path with this prefix
     status?: number; // optional expected HTTP status
     log_correlated?: boolean; // a log record must carry the trace id of this journey's span
+    // Attribute keys that a log record with this journey's trace id must
+    // carry (the log fields the contract names), for example ["outcome"].
+    log_attributes?: string[];
   };
 }
 
@@ -76,8 +79,8 @@ export interface VerifyPlan {
   journeys: Journey[];
   metrics?: string[]; // metric names that must be exported: only those the journeys exercise
   metrics_optional?: string[]; // reported when absent, never failed (for example error-path counters)
-  // Series that must be in the first export of a metric: one per value of an
-  // attribute. This proves add(0) at start for an alerting counter.
+  // Series that must be exported at 0 before the first journey: one per value
+  // of an attribute. This proves add(0) at startup for an alerting counter.
   series?: { metric: string; attribute: string; values: string[] }[];
   logs?: { require_trace_id?: boolean };
 }
@@ -114,7 +117,7 @@ interface Captured {
   metricNames: Set<string>;
   // Data points per metric, in export order (one entry per export line).
   metricPoints: Map<string, { attrs: Record<string, string>; value: number | null }[][]>;
-  logs: { traceId: string }[];
+  logs: { traceId: string; attrs: Record<string, string> }[];
 }
 
 function attrValue(v: Record<string, unknown>): string {
@@ -174,7 +177,7 @@ export function parseCaptured(jsonl: string): Captured {
     }
     for (const rl of doc.resourceLogs ?? []) {
       c.resources.push(attrMap(rl.resource?.attributes));
-      for (const sl of rl.scopeLogs ?? []) for (const r of sl.logRecords ?? []) c.logs.push({ traceId: r.traceId ?? "" });
+      for (const sl of rl.scopeLogs ?? []) for (const r of sl.logRecords ?? []) c.logs.push({ traceId: r.traceId ?? "", attrs: attrMap(r.attributes) });
     }
   }
   return c;
@@ -186,7 +189,9 @@ const SERVER = 2;
 // telemetry.distro.name that the OpenTelemetry Java agent sets.
 export const JAVA_AGENT_DISTRO = "opentelemetry-java-instrumentation";
 
-export function evaluate(plan: VerifyPlan, cap: Captured, statuses: Record<string, number>): Check[] {
+// `atStart` is the telemetry exported before the first journey. When it is
+// given, the series check reads it and requires each value at 0.
+export function evaluate(plan: VerifyPlan, cap: Captured, statuses: Record<string, number>, atStart?: Captured): Check[] {
   const checks: Check[] = [];
 
   // Service identity: every resource that sent data must carry the
@@ -261,6 +266,23 @@ export function evaluate(plan: VerifyPlan, cap: Captured, statuses: Record<strin
               : `no log record carries the trace id of "${j.expect.span_name}"`,
       });
     }
+    if (j.expect.log_attributes?.length && j.expect.span_name) {
+      const traceIds = new Set(cap.spans.filter((s) => s.kind === SERVER && s.name === j.expect.span_name).map((s) => s.traceId));
+      const records = cap.logs.filter((l) => l.traceId && traceIds.has(l.traceId));
+      const want = j.expect.log_attributes;
+      const full = records.find((r) => want.every((k) => k in r.attrs));
+      const seen = [...new Set(records.flatMap((r) => Object.keys(r.attrs)))].sort();
+      checks.push({
+        id: `${j.id}.log_attributes`,
+        required: true,
+        pass: Boolean(full),
+        detail: full
+          ? `a log record of "${j.expect.span_name}" carries ${want.join(", ")}`
+          : records.length === 0
+            ? `no log record carries the trace id of "${j.expect.span_name}"`
+            : `no log record of "${j.expect.span_name}" carries all of ${want.join(", ")}; attributes seen: ${seen.join(", ") || "none"}`,
+      });
+    }
     if (j.expect.no_span_path_prefix) {
       const prefix = j.expect.no_span_path_prefix;
       const leaked = cap.spans.filter((s) => s.kind === SERVER && (s.attrs["url.path"] ?? "").startsWith(prefix));
@@ -292,27 +314,34 @@ export function evaluate(plan: VerifyPlan, cap: Captured, statuses: Record<strin
   }
 
   for (const sr of plan.series ?? []) {
-    const first = cap.metricPoints.get(sr.metric)?.[0];
     const id = `metric.${sr.metric}.series`;
-    if (!first) {
-      checks.push({ id, required: true, pass: false, detail: "not exported" });
+    const source = atStart ?? cap;
+    const where = atStart ? "before the first journey" : "in the first export";
+    const exports = source.metricPoints.get(sr.metric) ?? [];
+    if (exports.length === 0) {
+      checks.push({ id, required: true, pass: false, detail: `not exported ${where}` });
       continue;
     }
+    // Before the first journey, the latest export is the fullest; otherwise
+    // only the first export shows what the service recorded at startup.
+    const points = atStart ? exports[exports.length - 1] : exports[0];
     const seen = new Map<string, number | null>();
-    for (const p of first) if (sr.attribute in p.attrs) seen.set(p.attrs[sr.attribute], p.value);
+    for (const p of points) if (sr.attribute in p.attrs) seen.set(p.attrs[sr.attribute], p.value);
     const missing = sr.values.filter((v) => !seen.has(v));
+    const notZero = atStart ? sr.values.filter((v) => seen.has(v) && seen.get(v) !== 0) : [];
     const shown = sr.values
       .filter((v) => seen.has(v))
       .map((v) => `${sr.attribute}=${v} (${seen.get(v)})`)
       .join(", ");
+    const problems = [
+      ...(missing.length ? [`no series for ${missing.map((v) => `${sr.attribute}=${v}`).join(", ")}`] : []),
+      ...(notZero.length ? [`not 0: ${notZero.map((v) => `${sr.attribute}=${v}`).join(", ")}`] : []),
+    ];
     checks.push({
       id,
       required: true,
-      pass: missing.length === 0,
-      detail:
-        missing.length === 0
-          ? `first export has ${shown}`
-          : `first export has no series for ${missing.map((v) => `${sr.attribute}=${v}`).join(", ")}${shown ? `; it has ${shown}` : ""}`,
+      pass: problems.length === 0,
+      detail: problems.length === 0 ? `${where}: ${shown}` : `${where}: ${problems.join("; ")}${shown ? `; seen ${shown}` : ""}`,
     });
   }
 
@@ -578,6 +607,7 @@ export async function main(argv: string[]): Promise<number> {
   let svc: ChildProcess | undefined;
   let javaAgent: Evidence["java_agent"];
   const statuses: Record<string, number> = {};
+  let atStartText: string | undefined;
   try {
     // The OTLP/HTTP receiver answers 405 to a GET: any answer means it is up.
     await waitFor(async () => (await fetch(`http://127.0.0.1:${port}/v1/traces`)).status > 0, 20_000, "the fixture collector");
@@ -634,6 +664,27 @@ export async function main(argv: string[]): Promise<number> {
           : undefined,
     );
 
+    // Read what the service exports before the first journey, so the series
+    // check sees the values recorded at startup and nothing a journey added.
+    if (plan.series?.length) {
+      const wanted = [...new Set(plan.series.map((sr) => sr.metric))];
+      const startedWaiting = Date.now();
+      // Only complete lines: the collector may not have written the newline
+      // of its last export yet.
+      const complete = () => {
+        const t = existsSync(capturedFile) ? readFileSync(capturedFile, "utf-8") : "";
+        return t.slice(0, t.lastIndexOf("\n") + 1);
+      };
+      atStartText = complete();
+      while (Date.now() - startedWaiting < 10_000) {
+        const now = parseCaptured(atStartText);
+        if (wanted.every((m) => now.metricNames.has(m))) break;
+        await sleep(250);
+        atStartText = complete();
+      }
+      writeFileSync(join(workDir, "at-start.jsonl"), atStartText);
+    }
+
     const vars: Record<string, string> = {};
     for (const j of plan.journeys) {
       const headers: Record<string, string> = { ...(j.request.headers ?? {}) };
@@ -669,7 +720,7 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   const cap = parseCaptured(readFileSync(capturedFile, "utf-8"));
-  const checks = evaluate(plan, cap, statuses);
+  const checks = evaluate(plan, cap, statuses, atStartText === undefined ? undefined : parseCaptured(atStartText));
   const failed = checks.filter((c) => c.required && !c.pass);
   const evidence: Evidence = {
     version: 1,

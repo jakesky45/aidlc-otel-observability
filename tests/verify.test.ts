@@ -283,3 +283,79 @@ describe("series in the first export (0.2.15)", () => {
     expect(series("").pass).toBe(false);
   });
 });
+
+describe("0.2.16: series before the first journey, and log attributes", () => {
+  const rejected = (pts: [string, number][]) =>
+    line({
+      resourceMetrics: [
+        {
+          resource: res("parking-permits", "office-facilities"),
+          scopeMetrics: [
+            {
+              metrics: [
+                {
+                  name: "parking.permit.refusals",
+                  sum: { dataPoints: pts.map(([r, v]) => ({ attributes: [{ key: "reason", value: { stringValue: r } }], asInt: String(v) })) },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+  const p: VerifyPlan = {
+    service: { name: "parking-permits" },
+    start: { command: "true", base_url: "http://127.0.0.1:1", ready_path: "/" },
+    journeys: [],
+    series: [{ metric: "parking.permit.refusals", attribute: "reason", values: ["CAR_PARK_FULL", "DATE_IN_PAST"] }],
+  };
+  const series = (all: string, atStart: string) =>
+    evaluate(p, parseCaptured(all), {}, parseCaptured(atStart)).find((c) => c.id === "metric.parking.permit.refusals.series")!;
+
+  test("passes when every value is 0 before the first journey", () => {
+    const start = rejected([["CAR_PARK_FULL", 0], ["DATE_IN_PAST", 0]]);
+    const c = series(`${start}\n${rejected([["CAR_PARK_FULL", 1], ["DATE_IN_PAST", 1]])}`, start);
+    expect(c.pass).toBe(true);
+    expect(c.detail).toContain("before the first journey");
+  });
+
+  test("fails when the series appear only after a journey (no add(0) at startup)", () => {
+    const c = series(rejected([["CAR_PARK_FULL", 1], ["DATE_IN_PAST", 1]]), "");
+    expect(c.pass).toBe(false);
+    expect(c.detail).toContain("not exported before the first journey");
+  });
+
+  test("fails when a value is not 0 before the first journey", () => {
+    const c = series(rejected([["CAR_PARK_FULL", 2], ["DATE_IN_PAST", 0]]), rejected([["CAR_PARK_FULL", 2], ["DATE_IN_PAST", 0]]));
+    expect(c.pass).toBe(false);
+    expect(c.detail).toContain("not 0: reason=CAR_PARK_FULL");
+  });
+
+  const T = "5dab87bb549b0bbd642c12ba208d50d1";
+  const span = traces("parking-permits", [{ name: "POST /permits", kind: 2, path: "/permits", traceId: T }]);
+  const logWith = (keys: string[]) =>
+    line({
+      resourceLogs: [
+        {
+          resource: res("parking-permits"),
+          scopeLogs: [{ logRecords: [{ traceId: T, attributes: keys.map((k) => ({ key: k, value: { stringValue: "x" } })) }] }],
+        },
+      ],
+    });
+  const lp: VerifyPlan = {
+    service: { name: "parking-permits" },
+    start: { command: "true", base_url: "http://127.0.0.1:1", ready_path: "/" },
+    journeys: [{ id: "J1", request: { method: "POST", path: "/permits" }, expect: { span_name: "POST /permits", log_attributes: ["outcome", "reason"] } }],
+  };
+  const logAttrs = (logs: string) => evaluate(lp, parseCaptured(`${span}\n${logs}`), {}).find((c) => c.id === "J1.log_attributes")!;
+
+  test("log attributes pass when one record of the journey carries them all", () => {
+    expect(logAttrs(logWith(["outcome", "reason", "staffId"])).pass).toBe(true);
+  });
+
+  test("log attributes fail when the records carry only the trace id", () => {
+    const c = logAttrs(logWith([]));
+    expect(c.pass).toBe(false);
+    expect(c.detail).toContain("attributes seen: none");
+  });
+});

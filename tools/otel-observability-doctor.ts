@@ -39,7 +39,14 @@ installed("tools/aidlc-sensor-otel-contract-signals.ts");
 installed("tools/otel-observability-verify.ts");
 
 // The core stages this plugin adds a step to.
-export const TARGETS = ["nfr-requirements", "nfr-design", "infrastructure-design", "code-generation", "build-and-test"];
+export const TARGETS = [
+  "inception/domain-design",
+  "construction/nfr-requirements",
+  "construction/nfr-design",
+  "construction/infrastructure-design",
+  "construction/code-generation",
+  "construction/build-and-test",
+];
 
 // The plugin's steps in a composed stage, and whether each is before the
 // stage's Completion Handoff. Exported for the tests.
@@ -56,7 +63,7 @@ export function placement(text: string): { steps: number; late: string[]; handof
 }
 
 for (const slug of TARGETS) {
-  const file = join(root, "aidlc-common", "stages", "construction", `${slug}.md`);
+  const file = join(root, "aidlc-common", "stages", `${slug}.md`);
   const text = existsSync(file) ? readFileSync(file, "utf-8") : "";
   const p = placement(text);
   checks.push({

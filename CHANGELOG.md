@@ -3,6 +3,30 @@
 Each release says what changed and why. Most changes came from a real
 AI-DLC run that found a gap.
 
+## 0.2.16 (18 Dec 2026)
+
+Found by the parking-permits run (mvp, new service, Java agent).
+
+- Observability Verification, `series`: the tool now reads the telemetry
+  exported after the service is ready and before the first journey, and
+  requires each value at 0 there. Why: the refusal journeys ran before the
+  first export, so the series showed 1, and the 0.2.15 check passed without
+  proving the add(0) at startup.
+- Observability Verification, new `log_attributes` for a journey: the log
+  fields that the contract names. The check `<journey>.log_attributes`
+  needs one log record of that journey that carries every key. Why: the
+  exported log records had a trace id but no fields, because the run
+  configuration misspelt the agent's setting; the tool did not see it.
+- Code Generation: write named log fields as key-value pairs and set
+  `OTEL_INSTRUMENTATION_LOGBACK_APPENDER_EXPERIMENTAL_CAPTURE_KEY_VALUE_PAIR_ATTRIBUTES`.
+- Code Generation: compile an agent extension against the SDK version that
+  the pinned agent ships. Why: the extension took 1.49.0 from the Spring
+  Boot parent while agent 2.34.0 ships 1.68.0.
+- Domain Design (new contribution, after step 4): no component for request
+  counts, errors, durations or health; a business count belongs to the
+  component that decides. Why: Domain Design proposed a Service Health
+  component with a hand-written request-error count.
+
 ## 0.2.15 (18 Dec 2026)
 
 - Observability Verification, new `series` in the verify plan: for an

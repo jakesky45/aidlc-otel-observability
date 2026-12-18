@@ -117,6 +117,12 @@ Rules:
   id of that journey's own span, not just any trace id. When the contract
   says "none per call" (usual for a read or a probe), leave it out: the
   service is right not to log there.
+- When the contract names fields for that log line (for example the
+  outcome and the reason), add them as
+  `"log_attributes": ["outcome", "reason"]`, with the attribute keys the
+  code writes. The check `<journey>.log_attributes` needs one log record
+  with the journey's trace id that carries every key. Do not list a field
+  the contract does not name.
 - For a journey the contract says is not traced (for example health
   probes), use `"expect": { "no_span_path_prefix": "<path prefix>" }`.
 - `metrics` lists the metrics that the journeys exercise, and always
@@ -130,8 +136,9 @@ Rules:
   clean run must export it.
 - For each alerting metric that the contract gives attribute values for,
   add one `series` entry: the metric, the attribute and every value the
-  contract names. The check `metric.<name>.series` passes only when the
-  first export of that metric has a series for each value, which proves the
+  contract names. The tool reads the telemetry exported after the service
+  is ready and before the first journey. The check `metric.<name>.series`
+  passes only when that has a series at 0 for each value, which proves the
   add(0) at startup. Do not read the captured file by hand for this.
 - Never weaken an expectation to make a check pass.
 
