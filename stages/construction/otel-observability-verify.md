@@ -195,9 +195,13 @@ pass.
 Write `otel-observability-verification.md` to this stage's record dir, with
 these sections:
 
-- `## Result`: PASS or FAIL, and the number of failed required checks. With
-  several services, give the result of each; the stage passes only when
-  every service passes.
+- `## Result`: PASS or FAIL, the number of failed required checks, and the
+  number of `Not Met` and `Unverified` targets. The result is PASS only when
+  every required check passes and every target in `## Targets` is `Met`. A
+  target that only real traffic over a window can prove does not belong to
+  this stage: give it `Unverified`, and the result is FAIL. With several
+  services, give the result of each; the stage passes only when every
+  service passes.
 - `## Fixture Collector`: distribution, version and SHA-256 from the evidence.
 - `## Checks`: each check, its result and its detail, grouped by journey,
   then metrics, then service identity, then logs.

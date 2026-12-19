@@ -40,3 +40,32 @@ handoff, check each alarm, SLO and dashboard query that you wrote:
 
 If a check fails, change the rule. If the contract is wrong, do not change
 it here: say so in the completion summary.
+
+### Step 3c (otel-observability): Targets that Build and Test gave this stage
+
+Read the Target Verification Matrix in
+`<record>/construction/build-and-test/build-and-test-summary.md`. For each
+target whose Owning Stage is `observability-setup`:
+
+1. Name the rule that measures it (an alarm in `alarms.md`, an SLO in
+   `slo-config.md`) and its file.
+2. Give one verdict:
+   - `Met` when the rule you wrote has the property that the target asks
+     for, for example the alarm's threshold, window and missing-data
+     meaning;
+   - `Unverified` when only production traffic over the target's window can
+     prove it, for example a 30-day availability. Say what proves it later
+     and where to read it;
+   - `Not Met` when no rule measures it, or the rule does not have the
+     property. Change the rule if you can, then give the verdict again.
+3. Write the list under the heading `## Targets from Build and Test` in
+   `slo-config.md`, one line per target with its ID, its rule and its
+   verdict. The list has every target, the alarm targets too: do not split
+   it between files.
+
+If this stage reports skipped, first write the list with every target
+`Unverified`, and name them in the summary.
+
+In the completion summary, say how many targets are `Met`, `Unverified` and
+`Not Met`, and name each one that is not `Met`. Do not mark a target `Met`
+because the rule is written: the rule must have the property.

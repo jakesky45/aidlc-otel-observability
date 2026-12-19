@@ -34,7 +34,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 
-export const PLUGIN_VERSION = "0.2.17";
+export const PLUGIN_VERSION = "0.2.18";
 // The fixture collector version. Move it on with plugin releases, after the
 // tests pass on the new version.
 export const PINNED_COLLECTOR_VERSION = "0.167.0";

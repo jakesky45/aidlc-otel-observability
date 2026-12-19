@@ -55,6 +55,28 @@ describe.skipIf(!ready)("composed into AI-DLC", () => {
     });
   }
 
+  test("Build and Test hands the contract's operational targets to Observability Setup", () => {
+    const text = readFileSync(join(project, ".claude", "aidlc-common", "stages", "construction/build-and-test.md"), "utf-8");
+    expect(text).toContain("Targets that later stages own");
+    const ours = text.indexOf("#### Operational targets");
+    expect(ours).toBeGreaterThan(0);
+    expect(text.indexOf("Owning Stage `observability-setup`", ours)).toBeGreaterThan(ours);
+    expect(ours).toBeLessThan(text.indexOf("### Step 2"));
+  });
+
+  test("Observability Setup gives a verdict for the targets that Build and Test gave it", () => {
+    const text = readFileSync(join(project, ".claude", "aidlc-common", "stages", "operation/observability-setup.md"), "utf-8");
+    const ours = text.indexOf("Targets that Build and Test gave this stage");
+    expect(ours).toBeGreaterThan(0);
+    expect(ours).toBeLessThan(text.indexOf("Completion Handoff"));
+  });
+
+  test("Infrastructure Design keeps the agent out of the build and leaves the verify run to its stage", () => {
+    const text = readFileSync(join(project, ".claude", "aidlc-common", "stages", "construction/infrastructure-design.md"), "utf-8");
+    expect(text).toContain("The Java agent is not part of the Maven or Gradle build.");
+    expect(text).toContain("Observability Verification owns its run.");
+  });
+
   test("the verify stage is in the compiled stage graph", () => {
     const graph = readFileSync(join(project, ".claude", "tools", "data", "stage-graph.json"), "utf-8");
     expect(graph).toContain("otel-observability-verify");

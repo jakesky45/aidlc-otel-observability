@@ -63,3 +63,19 @@ telemetry of the service.
 
 Do not put a collector configuration in the contract or in the monitoring
 design. The collector belongs to the platform.
+
+Two more rules for `infrastructure-specification.md` and the packaging:
+
+- **The Java agent is not part of the Maven or Gradle build.** When the
+  service uses the OpenTelemetry Java agent, do not list the agent jar as an
+  output of the build, and do not add a build step that downloads it (for
+  example `maven-dependency-plugin`). The image or the start script gets it
+  at the pinned version (Code Generation's rule). An agent extension is an
+  output of the project's build. In an existing service whose build already
+  fetches the agent, report it as a finding and do not change it here.
+- **Observability Verification owns its run.** Describe how the service runs
+  in each deployed environment and locally, with its local dependencies (for
+  example the database). For Observability Verification, do not attach the
+  agent and do not set `OTEL_*_EXPORTER` or `OTEL_EXPORTER_OTLP_*`: the
+  verify tool attaches the agent and sets the export itself. It takes the
+  start command from the Telemetry section of the code summary.

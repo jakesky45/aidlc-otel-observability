@@ -3,6 +3,42 @@
 Each release says what changed and why. Most changes came from a real
 AI-DLC run that found a gap.
 
+## 0.2.18 (19 Dec 2026)
+
+Found by the second parking-permits run (plugin 0.2.17: no hand fix, no
+plugin change; the tool passed 25 of 25 checks). The run was not fully
+clean: Build and Test stopped on 9 operational targets, which the person
+accepted, and Observability Verification gave PASS with 5 `Unverified`
+targets, against its own rule.
+
+- Build and Test: operational targets (SLI targets, targets measured over a
+  window of real traffic such as a p95 over 1 hour, and the properties of
+  alarm and SLO rules that read the contract's metrics) get Owning Stage
+  `observability-setup` and Verdict `N/A`, when the plan runs Observability
+  Setup and no Performance Validation owns them. Why: no build can measure a
+  30-day SLO or an alarm that does not exist yet, so Build and Test failed
+  by its own rule on 9 targets and stopped for the person; 5 latency
+  targets went to Observability Verification, which can check only that
+  the metric is exported.
+- Observability Verification: the result line counts the `Not Met` and
+  `Unverified` targets, and says again that any of them makes the result
+  FAIL. Why: the run gave PASS with 5 `Unverified` latency targets.
+- Known limit: when Observability Setup does not run its steps at all (the
+  engine skips it), the targets that Build and Test gave it get no verdict.
+  Build and Test's summary names them, so the approval gate shows them.
+- Observability Setup, new Step 3c: it gives each target that Build and
+  Test handed it a verdict (`Met`, `Unverified` or `Not Met`) with the rule
+  that measures it, and names each target that is not `Met` in the
+  completion summary. Why: without it, no stage would ever look at those
+  targets again.
+- Infrastructure Design: the Java agent is not a build output; the run
+  configuration attaches it at a pinned version. Why: the run planned the
+  agent jar into the Maven build, against Code Generation's rule.
+- Infrastructure Design: it does not attach the agent or set the exporters
+  for the Observability Verification run; it still describes the local run
+  and its dependencies, such as the database. Why: the run wrote one with
+  logs turned off, which would defeat the log checks.
+
 ## 0.2.17 (18 Dec 2026)
 
 Found by a full review of the code, the stage texts and the outputs of the
