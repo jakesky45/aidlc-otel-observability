@@ -114,6 +114,31 @@ run below: the plugin version, the result and the gaps it found.
 Each run below is a local run in a scratch project; its project files are
 not published.
 
+A run is **clean** when all of these are true:
+
+- no person fixed a file by hand;
+- the plugin did not change during the run;
+- no stage stopped for the person because of something the plugin adds:
+  the observability contract, its SLIs and alarms, the telemetry rules, or
+  Observability Verification.
+
+The test for a stop: without the plugin, would the run still have stopped
+there? If yes, the stop is AI-DLC core's (for example a Build and Test
+target that a deployment must prove), and it does not count against the
+plugin. Each row names every stop, its target IDs and its cause, so a
+reader can judge it.
+
+Stage evals: `tests/evals/` checks one stage at a time on the files of a
+finished run, with no person (`setup-stage-eval.sh`, then the stage with
+`--single`, then the grader). Evidence, 19 Dec 2026, plugin 0.2.18, Build
+and Test on the second parking-permits run, three tries: each time, every
+SLI, alarm and 1-hour latency target went to `observability-setup` with
+`N/A`. No try passed the stage as a whole: in two, the eval harness blocked
+commands; in the third, two targets without a plugin part (NFR6.2, a
+gateway precondition, and NFR8.3, a start-up exit with no test) stayed
+`Unverified`. The same NFR8.3 was `Met` in the full run, so the model does
+not judge it the same each time.
+
 | Run | Plugin | Scope | Result | Gaps found |
 |---|---|---|---|---|
 | orders-api | 0.1.1 to 0.2.2 | mvp | PASS after hand fixes | contract written before alarms (0.2.3); OTLP targets unowned in Build and Test (0.2.4) |
