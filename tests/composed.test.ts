@@ -77,6 +77,17 @@ describe.skipIf(!ready)("composed into AI-DLC", () => {
     expect(text).toContain("Observability Verification owns its run.");
   });
 
+  test("0.2.19: redaction covers every signal, and the targets tool runs with its path", () => {
+    const stage = (slug: string) => readFileSync(join(project, ".claude", "aidlc-common", "stages", `${slug}.md`), "utf-8");
+    expect(stage("construction/code-generation")).toContain('"otel.metrics.exemplar.filter", "always_off"');
+    const setup = stage("operation/observability-setup");
+    const run = setup.indexOf("bun .claude/tools/otel-observability-targets.ts --record <record> --stage observability-setup");
+    expect(run).toBeGreaterThan(setup.indexOf("Targets that Build and Test gave this stage"));
+    expect(run).toBeLessThan(setup.indexOf("Completion Handoff"));
+    expect(stage("construction/otel-observability-verify")).toContain("--stage otel-observability-verify");
+    expect(existsSync(join(project, ".claude", "tools", "otel-observability-targets.ts"))).toBe(true);
+  });
+
   test("the verify stage is in the compiled stage graph", () => {
     const graph = readFileSync(join(project, ".claude", "tools", "data", "stage-graph.json"), "utf-8");
     expect(graph).toContain("otel-observability-verify");

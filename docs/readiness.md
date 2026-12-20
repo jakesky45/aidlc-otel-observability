@@ -70,7 +70,14 @@ expected, with the starter and with the Java agent 2.34.0. Third run,
 SHA-256); 10 of 10 cases behaved as expected, with the new
 agent-and-starter case. Fourth run, 18 Dec 2026, plugin 0.2.17: 13 of
 13 cases behaved as expected, with the new no-log-fields, wrong-namespace
-and nonzero-at-start cases, the series checks and `artifact.no_sdk`.
+and nonzero-at-start cases, the series checks and `artifact.no_sdk`. Fifth
+run, 20 Dec 2026, plugin 0.2.19: 15 of 15 cases behaved as expected, with
+the new agent-query-leak and agent-query-redacted cases. With agent
+2.34.0, the value in the query string reached the span and an exemplar of
+`http.server.request.duration`, and `export.no_forbidden_values` named
+both places. With Code Generation's fix (the span redacted, and
+`otel.metrics.exemplar.filter` = `always_off` from the extension's
+`addPropertiesSupplier`), the check passed.
 
 - [x] Step 1 done.
 
@@ -147,6 +154,7 @@ not judge it the same each time.
 | stock-replenishment | 0.2.15 | feature, brownfield | **Clean.** PASS on the first verify run, 20 of 20 checks; no hand fix, no plugin change during the run | None. Right first time: Reverse Engineering found the starter and the existing alerting counter; the contract kept the existing service name and journeys, and added the new journey and a separate alerting counter; `series` proved both counters at 0 in the first export (0.2.15); the SLIs say they count only answered requests (0.2.15); the starter path was kept. The plugin's own stage cost USD 1.32 in the audit log. |
 | parking-permits | 0.2.15 | mvp, new service, 4 units, Java agent | PASS after one in-run fix: no fix by a person and no plugin change, but the stage found by reading `captured.jsonl` a gap the tool passed (log records without their fields: a misspelt agent setting), and the run fixed it through Request Changes | The series check passed on values of 1, because the refusal journeys ran before the first export (0.2.16: read before the first journey, require 0); the tool did not check log fields (0.2.16: `log_attributes`); the extension compiled against SDK 1.49.0 from the Spring Boot parent while agent 2.34.0 ships 1.68.0 (0.2.16); Domain Design proposed a health component with a hand-written error count (0.2.16: Domain Design contribution). Right first time: the agent path, the SDK excludes in the plan from the start (0.2.14), alerting counters `none in U1 to U3` with the refusal counter in U4, three refusal reasons at 0, the SLI outage line (0.2.15). The 0.2.16 tool, run on this build: PASS, with the three reasons at 0 before the first journey; without the log setting, `J1.log_attributes` fails. |
 | parking-permits (again) | 0.2.17 | mvp, new service, 4 units, Java agent, PostgreSQL | Tool PASS on the first verify run, 25 of 25 checks; no hand fix, no plugin change, no Request Changes. Not clean: the person accepted Build and Test's failure on 9 operational targets, and the verify report gave PASS with 5 `Unverified` latency targets, against its own rule (0.2.18) | Build and Test failed by its own rule on 9 operational targets (the contract's 30-day SLOs and the alarm-rule properties), accepted by the person at the stage's failure question (0.2.18: Owning Stage `observability-setup`); Infrastructure Design put the agent in the Maven build and wrote its own verification run with logs off, both overruled by later stages (0.2.18). Right first time: the contract's Log fields line, availability as non-5xx over all, latency on a bucket boundary, confirmed and proposed targets (0.2.17); the step 4 rules and the code-summary Telemetry section (0.2.17); `artifact.no_sdk`, `log_attributes` on three journeys, both refusal reasons at 0 before the first journey, each journey matched by its own trace; the embedded database started before the service. |
+| parking-permits (third) | 0.2.18 | mvp, new service, 2 units, Java agent, PostgreSQL | Not clean: two stops and one gap. (1) Build and Test: NFR3.3-PROBE (a request that skips the sign-in proxy) and NFR5.3-RTO (a 1-hour restore) need a deployed environment, which the plan skips; the person accepted them. AI-DLC core's: the run would have stopped without the plugin. (2) Observability Verification gave FAIL: the tool passed 22 of 22 checks, then the stage found by reading `captured.jsonl` a staff ID in a metric exemplar (U2-NFR3.13-SIGNAL `Not Met`); the person approved the stage with the gap recorded. The plugin's: its rules did not prevent it and its tool did not catch it (0.2.19). (3) Observability Setup left 2 of the 7 targets that Build and Test gave it with no verdict (U1-NFR1.1-VALUE, U1-NFR2.1); it did not stop the run. The plugin's (0.2.19). No hand fix to the run's output, no plugin change. While verify ran, Docker Compose was installed on the machine, outside the run; the stage started its database with `docker run` and did not use it. USD 64.95 for the whole run, verify USD 1.82, Setup USD 1.64 | The service's span processor redacted `url.query` on the span only, and the HTTP instrumentation records the same attribute on `http.server.request.duration`, where an exemplar keeps it (0.2.19: the redaction rule covers every signal; the tool check `export.no_forbidden_values`); Setup's list missed two targets that another target's rule also covered (0.2.19: `otel-observability-targets.ts`, which Setup and verify run). Right first time (0.2.18): the agent kept out of Maven, the verify run left to its stage with the database; every SLI, alarm and 30-day target sent to `observability-setup` with `N/A`, and a requirement with a local and a 30-day part split into two rows; verify gave FAIL on a `Not Met` target; Setup gave 30-day targets `Unverified`, not `Met`. Core: Infrastructure Design designed ECS, RDS, staging, production and a CI pipeline for a version one that the team said runs locally with no CI. |
 
 ## 4. CI on this repository
 
@@ -199,7 +207,7 @@ Done in 0.2.6:
   same check as AI-DLC's reference plugin `test-pro`. It runs with
   `bun test tests/`.
 - `tools/otel-observability-doctor.ts` adds rows to `/aidlc --doctor`
-  (20 rows in 0.2.17):
+  (21 rows in 0.2.19):
   the installed stage, sensor and tools, each plugin step and its place, and
   Java and `tar` (advisory).
 

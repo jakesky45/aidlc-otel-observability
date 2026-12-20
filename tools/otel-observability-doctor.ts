@@ -37,6 +37,7 @@ installed("aidlc-common/stages/construction/otel-observability-verify.md");
 installed("sensors/aidlc-otel-contract-signals.md");
 installed("tools/aidlc-sensor-otel-contract-signals.ts");
 installed("tools/otel-observability-verify.ts");
+installed("tools/otel-observability-targets.ts");
 
 // The core stages this plugin adds a step to.
 export const TARGETS = [

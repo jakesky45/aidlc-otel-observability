@@ -144,16 +144,18 @@ contributions/construction/nfr-requirements.md   # Step 5b: write the contract
 contributions/construction/nfr-design.md         # Step 1b: who tests the telemetry
 contributions/construction/infrastructure-design.md # Step 5b: alerting counters, SLIs
 contributions/construction/code-generation.md    # Step 1b: read it; 3b: rules; 5b: summary
-contributions/construction/build-and-test.md     # Step 1b: OTLP targets go to verification
-contributions/operation/observability-setup.md   # Step 3b: rules against the contract
+contributions/construction/build-and-test.md     # Step 1b: targets that later stages own
+contributions/operation/observability-setup.md   # Step 3b: rules; 3c: handed targets
 stages/construction/otel-observability-verify.md # the verification stage
 sensors/aidlc-otel-contract-signals.md           # advisory sensor manifest
 tools/otel-observability-verify.ts               # fixture collector + checks
+tools/otel-observability-targets.ts              # every handed target has a verdict
 tools/aidlc-sensor-otel-contract-signals.ts      # the sensor script
 tools/otel-observability-doctor.ts               # rows for /aidlc --doctor
 memory/templates/otel-observability-contract.md  # the contract's sections
 memory/templates/otel-observability-verification.md
 tests/verify.test.ts                             # unit tests of the checks
+tests/targets.test.ts                            # unit tests of the targets check
 tests/process.test.ts                            # starting and stopping the service
 tests/composed.test.ts                           # the plugin composed into AI-DLC
 tests/e2e/                                       # negative cases and the matrix

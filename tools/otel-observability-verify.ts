@@ -34,7 +34,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 
-export const PLUGIN_VERSION = "0.2.18";
+export const PLUGIN_VERSION = "0.2.19";
 // The fixture collector version. Move it on with plugin releases, after the
 // tests pass on the new version.
 export const PINNED_COLLECTOR_VERSION = "0.167.0";
@@ -86,6 +86,10 @@ export interface VerifyPlan {
   // of an attribute. This proves add(0) at startup for an alerting counter.
   series?: { metric: string; attribute: string; values: string[] }[];
   logs?: { require_trace_id?: boolean };
+  // Values that a journey sends and that must not appear anywhere in the
+  // export (for example a person's id in a query string or a header): not in
+  // a span, a metric attribute, an exemplar or a log record.
+  forbidden_values?: string[];
 }
 
 // ------------------------------------------------------------ evidence types
@@ -194,6 +198,7 @@ export const JAVA_AGENT_DISTRO = "opentelemetry-java-instrumentation";
 
 // --------------------------------------------------------- plan validation
 
+const MIN_FORBIDDEN = 6;
 const EXPECT_KEYS = new Set(["span_name", "no_span_path_prefix", "status", "log_correlated", "log_attributes"]);
 
 // A plan mistake must stop the run: a check that is silently left out passes.
@@ -225,6 +230,20 @@ export function validatePlan(plan: VerifyPlan): string[] {
   }
   for (const sr of plan?.series ?? []) {
     if (!sr?.metric || !sr?.attribute || !sr?.values?.length) errs.push("a series entry needs metric, attribute and values");
+  }
+  if (plan?.forbidden_values !== undefined && !Array.isArray(plan.forbidden_values)) {
+    errs.push("forbidden_values must be a list of strings");
+  } else {
+    const sent = JSON.stringify((plan?.journeys ?? []).map((j) => j?.request ?? {}));
+    for (const v of plan?.forbidden_values ?? []) {
+      // A short value matches by chance (in an id or a timestamp), and a
+      // value that needs URL encoding is exported encoded, so it is missed.
+      if (typeof v !== "string" || v.length < MIN_FORBIDDEN || !/^[A-Za-z0-9._-]+$/.test(v)) {
+        errs.push(`forbidden value ${JSON.stringify(v)}: use at least ${MIN_FORBIDDEN} characters, only letters, digits, ".", "_" and "-"`);
+      } else if (!sent.includes(v)) {
+        errs.push(`forbidden value ${JSON.stringify(v)} is not sent by any journey's request: the check would prove nothing`);
+      }
+    }
   }
   return errs;
 }
@@ -432,6 +451,55 @@ export function evaluate(
     });
   }
   return checks;
+}
+
+// ------------------------------------------------ values that must not leave
+
+// Each place in the export where a forbidden value appears: the signal and
+// the JSON path, for example `metrics: ...exemplars[0].filteredAttributes[2]`.
+export function findForbidden(jsonl: string, values: string[]): { value: string; where: string }[] {
+  const found: { value: string; where: string }[] = [];
+  const lines = jsonl.split("\n");
+  // Only the last line may be partial (the collector writes it as we read);
+  // any other line that does not parse could hide a value.
+  const last = lines.map((l) => l.trim()).findLastIndex((l) => l !== "");
+  const walk = (node: unknown, path: string, signal: string) => {
+    if (typeof node === "string") {
+      for (const v of values) if (node.includes(v)) found.push({ value: v, where: `${signal}: ${path}` });
+    } else if (Array.isArray(node)) {
+      node.forEach((n, i) => walk(n, `${path}[${i}]`, signal));
+    } else if (node && typeof node === "object") {
+      for (const [k, n] of Object.entries(node)) walk(n, path ? `${path}.${k}` : k, signal);
+    }
+  };
+  for (const [i, line] of lines.entries()) {
+    if (!line.trim()) continue;
+    let doc: Record<string, unknown>;
+    try {
+      doc = JSON.parse(line);
+    } catch {
+      if (i !== last) found.push({ value: "(unreadable)", where: `line ${i + 1} of the export does not parse` });
+      continue;
+    }
+    const signal = "resourceSpans" in doc ? "spans" : "resourceMetrics" in doc ? "metrics" : "resourceLogs" in doc ? "logs" : "export";
+    walk(doc, "", signal);
+  }
+  return found;
+}
+
+export function forbiddenCheck(plan: VerifyPlan, jsonl: string): Check | undefined {
+  const values = plan.forbidden_values ?? [];
+  if (!values.length) return undefined;
+  const found = findForbidden(jsonl, values);
+  const shown = found.slice(0, 5).map((f) => `${f.value} in ${f.where}`);
+  return {
+    id: "export.no_forbidden_values",
+    required: true,
+    pass: found.length === 0,
+    detail: found.length === 0
+      ? `none of ${values.length} value(s) appears in any span, metric, exemplar or log record`
+      : `${found.length} place(s): ${shown.join("; ")}${found.length > 5 ? "; ..." : ""}`,
+  };
 }
 
 // --------------------------------------------------- the application jar
@@ -930,6 +998,8 @@ async function run(flags: Flags, plan: VerifyPlan, planPath: string, outPath: st
   const cap = parseCaptured(readFileSync(capturedFile, "utf-8"));
   const checks = evaluate(plan, cap, statuses, atStartText === undefined ? undefined : parseCaptured(atStartText), traces);
   if (artifact) checks.push(artifact);
+  const forbidden = forbiddenCheck(plan, readFileSync(capturedFile, "utf-8"));
+  if (forbidden) checks.push(forbidden);
   const failed = checks.filter((c) => c.required && !c.pass);
   const evidence: Evidence = {
     version: 1,

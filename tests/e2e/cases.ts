@@ -25,6 +25,9 @@ export interface Case {
   agent?: boolean; // run with start.java_agent
   extensions?: string[]; // agent extensions, relative to the app dir
   jar?: string; // the app jar; default fixture-app-agent.jar with the agent, else fixture-app.jar
+  // J2 sends a test value in its query string, and the plan forbids it in
+  // the export. The fixture does not redact it, so it leaks.
+  queryValue?: string;
   mustFail: string[]; // exactly the required checks that must fail; empty means the run must PASS
 }
 
@@ -105,6 +108,23 @@ export const CASES: Case[] = [
     // The starter jar also carries the SDK, which the jar check sees.
     mustFail: ["identity.instrumentation", "artifact.no_sdk"],
   },
+  {
+    name: "agent-query-leak",
+    what: "with the Java agent, a value the plan forbids leaves the service in the query string",
+    agent: true,
+    extensions: [EXTENSION],
+    queryValue: "verify-secret-7",
+    mustFail: ["export.no_forbidden_values"],
+  },
+  {
+    name: "agent-query-redacted",
+    what: "with the Java agent, the extension redacts url.query on the span and turns exemplars off (Code Generation's rule)",
+    agent: true,
+    extensions: [EXTENSION],
+    env: { FIXTURE_REDACT: "query" },
+    queryValue: "verify-secret-7",
+    mustFail: [],
+  },
 ];
 
 // appDir holds target/fixture-app.jar, target/fixture-app-agent.jar and
@@ -138,7 +158,7 @@ export function planFor(c: Case, appDir: string = APP, otelVersion: string = FIX
       {
         id: "J2",
         name: "get the item",
-        request: { method: "GET", path: "/items/{{item_id}}" },
+        request: { method: "GET", path: `/items/{{item_id}}${c.queryValue ? `?note=${c.queryValue}` : ""}` },
         expect: { span_name: "GET /items/{id}", status: 200 },
       },
       {
@@ -153,6 +173,7 @@ export function planFor(c: Case, appDir: string = APP, otelVersion: string = FIX
     // add(0) at startup: the series is at 0 before the first journey.
     series: [{ metric: "fixture.items.rejected", attribute: "reason", values: ["full"] }],
     logs: { require_trace_id: true },
+    ...(c.queryValue ? { forbidden_values: [c.queryValue] } : {}),
   };
 }
 

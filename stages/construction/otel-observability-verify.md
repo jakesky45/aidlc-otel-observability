@@ -166,6 +166,16 @@ Rules:
   is ready and before the first journey. The check `metric.<name>.series`
   passes only when that has a series at 0 for each value, which proves the
   add(0) at startup. Do not read the captured file by hand for this.
+- When the contract or a requirement says a value must not be in telemetry
+  (for example a person's id, a query string or a token), add a journey
+  that sends a test value in that place (for example
+  `GET /v1/permits?staffId=verify-b`, or the identity header), and list
+  each such value in `"forbidden_values"`. Use at least 6 characters, and
+  only letters, digits, `.`, `_` and `-`, so that no encoding changes the
+  value on the way. The check
+  `export.no_forbidden_values` fails when a value appears anywhere in the
+  export: a span, a metric attribute, an exemplar or a log record. It names
+  each place. Do not search the captured file by hand instead.
 - Never weaken an expectation to make a check pass.
 
 ### Step 3: Run the Verification
@@ -210,7 +220,13 @@ these sections:
   and exactly one verdict: `Met` when all those checks pass, `Not Met` when
   one fails, `Unverified` when no check proves it or its only check was not
   observed. A `Not Met` or an `Unverified` target makes the result FAIL.
-  Write "none" when Build and Test gave this stage no targets.
+  Write "none" when Build and Test gave this stage no targets. Then run
+  `bun {{HARNESS_DIR}}/tools/otel-observability-targets.ts --record <record> --stage otel-observability-verify`,
+  where `<record>` is the intent's record root (the directory that holds
+  `construction/`), not this stage's record dir,
+  from the workspace root. It names each target of the matrix that has no
+  line, or no verdict, in `## Targets`. Add each one, and run it again until
+  it passes.
 - `## Gaps`: each failed or not-observed check, what it means, and the
   stage that should fix it (usually Code Generation). Do not change the code
   in this stage.

@@ -148,6 +148,27 @@ Step 4:
   fields: no request bodies, no messages built from input, and no ids of
   resources that were not found. Put an id of a person only where a
   requirement names it.
+- When a value must not leave the service (for example a person's id in a
+  query string or a header), keep it out of every signal, not only spans.
+  The HTTP instrumentation records the same attributes (for example
+  `url.query`) on the span and on the measurement of
+  `http.server.request.duration`. An exemplar of that metric keeps the
+  attributes that the metric does not, so a span processor that redacts the
+  span does not change the exemplar. Redact the span (or drop the
+  attribute), and also do one of these, and say which in the code summary:
+  - Turn exemplars off as the service's default. With the Java agent, in
+    the agent extension's `AutoConfigurationCustomizerProvider`, add
+    `addPropertiesSupplier(() -> Map.of("otel.metrics.exemplar.filter", "always_off"))`.
+    With the Spring Boot starter, set `otel.metrics.exemplar.filter:
+    always_off` in `application.yaml`. An environment variable still
+    overrides either. Do not set it only in the deployed environment:
+    Observability Verification starts the jar without that environment, and
+    must see the same telemetry.
+  - Or keep the value from reaching the JVM, when exemplars must stay on:
+    for example the proxy or load balancer in front of the service refuses
+    or strips the query string. A 400 from a servlet filter or a controller
+    is too late: the HTTP instrumentation records `url.query` when the
+    request starts, before any of the service's code runs.
 
 ## fragment: after-step:5
 

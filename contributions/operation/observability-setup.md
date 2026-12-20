@@ -62,9 +62,17 @@ target whose Owning Stage is `observability-setup`:
    `slo-config.md`, one line per target with its ID, its rule and its
    verdict. The list has every target, the alarm targets too: do not split
    it between files.
+4. Run, from the workspace root:
+   `bun {{HARNESS_DIR}}/tools/otel-observability-targets.ts --record <record> --stage observability-setup`,
+   where `<record>` is the intent's record root (the directory that holds
+   `construction/` and `operation/`).
+   It names each target of the matrix that has no line, or no verdict, in
+   the list. Add the line for each one, then run it again until it passes.
+   A target that another target's rule also covers still gets its own line.
 
 If this stage reports skipped, first write the list with every target
-`Unverified`, and name them in the summary.
+`Unverified`, run the check of item 4, and name the targets in the
+summary.
 
 In the completion summary, say how many targets are `Met`, `Unverified` and
 `Not Met`, and name each one that is not `Met`. Do not mark a target `Met`

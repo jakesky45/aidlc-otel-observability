@@ -1,7 +1,7 @@
 // Unit tests for the verify tool's checks. They use captured OTLP JSON lines
 // shaped like the collector's file exporter output, so they need no collector.
 import { describe, expect, test } from "bun:test";
-import { artifactCheck, collectorConfig, evaluate, fill, JAVA_AGENT_DISTRO, javaAgentUrl, javaToolOptions, parseCaptured, pick, validatePlan, zipEntries, type VerifyPlan } from "../tools/otel-observability-verify.ts";
+import { artifactCheck, collectorConfig, evaluate, fill, findForbidden, forbiddenCheck, JAVA_AGENT_DISTRO, javaAgentUrl, javaToolOptions, parseCaptured, pick, validatePlan, zipEntries, type VerifyPlan } from "../tools/otel-observability-verify.ts";
 
 const res = (name: string, ns = "orders") => ({
   attributes: [
@@ -500,5 +500,73 @@ describe("0.2.17: the sensor reads every evidence file", () => {
   test("a run that stopped early fails the sensor", () => {
     const r = judge({ checks: [{ id: "run.error", required: true, pass: false, detail: "the verify plan is not valid" }] });
     expect(r.pass).toBe(false);
+  });
+});
+
+describe("0.2.19: values that must not leave the service", () => {
+  const leakPlan: VerifyPlan = {
+    service: { name: "parking-permits" },
+    start: { command: "true", base_url: "http://127.0.0.1:1", ready_path: "/" },
+    journeys: [
+      { id: "J3", request: { method: "GET", path: "/v1/permits?staffId=verify-b", headers: { "X-Staff-Id": "verify-a" } }, expect: { status: 400 } },
+    ],
+    forbidden_values: ["verify-a", "verify-b"],
+  };
+  // The leak of the seventh run: the span's url.query is redacted, but the
+  // duration histogram's exemplar keeps the raw query string.
+  const span = line({
+    resourceSpans: [{ resource: res("parking-permits"), scopeSpans: [{ spans: [{ name: "GET /v1/permits", kind: 2,
+      attributes: [{ key: "url.query", value: { stringValue: "REDACTED" } }] }] }] }],
+  });
+  const exemplar = line({
+    resourceMetrics: [{ resource: res("parking-permits"), scopeMetrics: [{ metrics: [{ name: "http.server.request.duration",
+      histogram: { dataPoints: [{ exemplars: [{ filteredAttributes: [{ key: "url.query", value: { stringValue: "staffId=verify-b" } }] }] }] } }] }] }],
+  });
+
+  test("a valid plan with forbidden values has no errors", () => {
+    expect(validatePlan(leakPlan)).toEqual([]);
+  });
+
+  test("passes when no value appears in the export", () => {
+    const c = forbiddenCheck(leakPlan, span);
+    expect(c?.pass).toBe(true);
+  });
+
+  test("fails on a value in a metric exemplar and names where it is", () => {
+    const c = forbiddenCheck(leakPlan, `${span}\n${exemplar}\n`);
+    expect(c?.pass).toBe(false);
+    expect(c?.required).toBe(true);
+    expect(c?.detail).toContain("verify-b in metrics:");
+    expect(c?.detail).toContain("exemplars[0].filteredAttributes[0]");
+  });
+
+  test("finds a value in a log record body as well", () => {
+    const log = line({ resourceLogs: [{ resource: res("parking-permits"), scopeLogs: [{ logRecords: [{ body: { stringValue: "caller verify-a refused" } }] }] }] });
+    expect(findForbidden(log, ["verify-a"]).map((f) => f.where)[0]).toStartWith("logs:");
+  });
+
+  test("is left out when the plan names no value", () => {
+    expect(forbiddenCheck({ ...leakPlan, forbidden_values: [] }, exemplar)).toBeUndefined();
+  });
+
+  test("the plan is refused for a short value, one that needs encoding, or one no request sends", () => {
+    const errs = validatePlan({ ...leakPlan, forbidden_values: ["ab", "a b@c.com", "never-sent"] }).join("\n");
+    expect(errs).toContain('"ab": use at least 6 characters');
+    expect(errs).toContain('"a b@c.com": use at least 6 characters');
+    expect(errs).toContain('"never-sent" is not sent by any journey\'s request');
+  });
+
+  test("a value that only an expectation names is not sent", () => {
+    const p: VerifyPlan = { ...leakPlan, journeys: [{ id: "J1", request: { method: "GET", path: "/x" }, expect: { span_name: "GET only-in-expect" } }], forbidden_values: ["only-in-expect"] };
+    expect(validatePlan(p).join("\n")).toContain("is not sent by any journey's request");
+  });
+
+  test("forbidden_values given as a string is one error", () => {
+    expect(validatePlan({ ...leakPlan, forbidden_values: "verify-a" as never })).toEqual(["forbidden_values must be a list of strings"]);
+  });
+
+  test("a line that does not parse fails the check, unless it is the partial last line", () => {
+    expect(forbiddenCheck(leakPlan, `${span}\n{"resourceMetrics": [ broken\n${span}\n`)?.pass).toBe(false);
+    expect(forbiddenCheck(leakPlan, `${span}\n{"resourceMetrics": [ partial`)?.pass).toBe(true);
   });
 });

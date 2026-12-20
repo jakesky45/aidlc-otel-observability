@@ -3,6 +3,49 @@
 Each release says what changed and why. Most changes came from a real
 AI-DLC run that found a gap.
 
+## 0.2.19 (20 Dec 2026)
+
+Found by the third parking-permits run (plugin 0.2.18: no hand fix, no
+plugin change). Not clean: Observability Verification gave FAIL because a
+staff ID left the service in a metric exemplar, which the tool did not
+catch, and Observability Setup gave no verdict to 2 of the 7 targets that
+Build and Test handed it. Build and Test's one stop (two targets that only
+a deployment can prove) was AI-DLC core's.
+
+- Code Generation: when a value must not leave the service, keep it out of
+  every signal, not only spans: turn exemplars off as the service's default
+  in the agent extension or the starter (`otel.metrics.exemplar.filter` =
+  `always_off`), or keep the value out before the instrumentation records
+  it. Why: the service redacted `url.query` on the span, but the HTTP
+  instrumentation records it on `http.server.request.duration` too, and
+  the exemplar kept it. Setting it only in the deployed environment is not
+  enough, because verify starts the jar without that environment.
+- Verify tool: new plan field `forbidden_values` and check
+  `export.no_forbidden_values`. It fails when a value that a journey sends
+  appears anywhere in the export (a span, a metric attribute, an exemplar
+  or a log record) and names each place. The plan is refused for a value
+  shorter than 6 characters or one that no journey's request sends. Why: the leak was
+  found only because the stage read `captured.jsonl` by hand.
+- New tool `otel-observability-targets.ts`: it reads the Build and Test
+  matrix and names each target that a stage owns but has no line, or no
+  verdict, in its list. Observability Setup (Step 3c) and Observability
+  Verification (Step 4) run it until it passes. Why: Setup left out two
+  30-day targets whose SLO it had written, because another target's rule
+  covered them. The doctor checks that the tool is installed (21 rows).
+- Tests: the negative suite has two new cases. agent-query-leak: with the
+  Java agent 2.34.0, a value in the query string reaches the span and an
+  exemplar, and the new check names both. agent-query-redacted: the fixture
+  extension does what Code Generation's rule asks (it redacts the span and
+  turns exemplars off with `addPropertiesSupplier`), and the check passes.
+- Review fixes before release: a 400 from a servlet filter or a controller
+  is too late to keep a query string out (the instrumentation records it
+  when the request starts); the starter sets the exemplar filter in
+  `application.yaml`; a forbidden value must use only letters, digits, `.`,
+  `_` and `-`, so encoding does not hide it; a line of the export that does
+  not parse fails the check; the targets tool reads an owner written as a
+  name, stops at the end of the matrix table, and fails when a target has
+  two lines.
+
 ## 0.2.18 (19 Dec 2026)
 
 Found by the second parking-permits run (plugin 0.2.17: no hand fix, no
