@@ -26,29 +26,7 @@ from it.
 
 The plugin adds one step to seven AI-DLC stages, and adds one new stage.
 
-```mermaid
-flowchart TD
-    NR["NFR Requirements<br/>writes the contract for each unit"]
-    YOU{{"You confirm the contract at the gate"}}
-    ID["Infrastructure Design<br/>marks the counters that alarms read"]
-    CG["Code Generation<br/>instruments the code to the contract"]
-    BT["Build and Test<br/>hands each target to the stage that can prove it"]
-    OV["Observability Verification, new stage<br/>runs the service and proves the contract"]
-    OS["Observability Setup<br/>writes alarms and SLOs that match the contract"]
-    C[("otel-observability-contract.md")]
-
-    NR --> YOU --> ID --> CG --> BT --> OV --> OS
-    NR -. writes .-> C
-    C -. read by .-> ID
-    C -. read by .-> CG
-    C -. read by .-> OV
-    C -. read by .-> OS
-
-    classDef newstage fill:#e8f1e4,stroke:#5b8c4a,stroke-width:2px,color:#1f2937
-    classDef person fill:#fde9dc,stroke:#c9703f,color:#1f2937
-    class OV newstage
-    class YOU person
-```
+![Where the plugin works in AI-DLC: NFR Requirements writes the contract, you confirm it, and Infrastructure Design, Code Generation, Observability Verification and Observability Setup read it. Verification proves it from what the service sends.](docs/diagrams/plugin-flow.png)
 
 Domain Design and NFR Design also get a small step each. The list below
 gives every step.

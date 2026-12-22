@@ -43,6 +43,7 @@ tests/composed.test.ts                           # the plugin composed into AI-D
 tests/e2e/                                       # negative cases and the matrix
 tests/fixtures/                                  # the fixture app and the sampler extension
 docs/readiness.md                                # what must be true before 1.0
+docs/diagrams/plugin-flow.drawio                 # source of the README diagram (draw.io)
 ```
 
 ## Build and test
