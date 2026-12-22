@@ -208,8 +208,9 @@ Step 5b of NFR Requirements gives the same IDs.
 
 - Checks of metric units and instrument types, and of attributes that must
   be absent.
-- Verification of journeys that are not HTTP. The stage lists them as gaps
-  today.
+- Verification of journeys that are not HTTP. The stage lists them as gaps,
+  and Build and Test proves their signals on in-memory exporters (tested
+  with a scheduled job).
 - Other runners (a container, a microVM, Lambda). The tool runs the service
   as a local process today.
 - Java frameworks other than Spring Boot, tested.
