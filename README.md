@@ -14,6 +14,14 @@ The plugin follows the idea in
 observability is a contract that a person confirms, and the later stages build
 from it.
 
+## Guides
+
+- [OpenTelemetry basics, for reading your contract](docs/opentelemetry-basics.md):
+  for people who do not know OpenTelemetry
+- [What you get, and how to run it](docs/what-you-get.md): each file that
+  the stages write, who uses it, and how to run the checks again
+- [Use the plugin on a service that already exists](docs/existing-services.md)
+
 ## 1. What it does
 
 The plugin adds one step to seven AI-DLC stages, and adds one new stage.
