@@ -9,6 +9,19 @@ This plugin follows the idea in
 observability is a contract that a person confirms, and the later stages build
 from it.
 
+## What is tested
+
+- **Java, on Spring Boot**, with the OpenTelemetry Java agent or the
+  OpenTelemetry Spring Boot starter. Every real run and every test fixture
+  is a Spring Boot service. `docs/readiness.md` gives each run and its
+  result.
+- **Other Java frameworks** (Quarkus, Micronaut, plain Java) should work on
+  the Java agent path, because no agent rule needs Spring. They are not
+  tested.
+- **Other languages** are not supported yet. Code Generation tells the
+  developer to use the OpenTelemetry SDK of that language, and nothing
+  more.
+
 ## What it does
 
 The plugin adds one step to seven AI-DLC stages, and one new stage.
@@ -210,7 +223,8 @@ bun tests/e2e/matrix.ts --summary
 - Gradle forms of the build rules.
 - Other runners (a container, a microVM, Lambda). The tool runs the service
   as a local process today.
-- Languages other than Java, tested.
+- Java frameworks other than Spring Boot, tested.
+- Languages other than Java.
 
 ## License
 
