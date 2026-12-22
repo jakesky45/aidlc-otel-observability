@@ -70,8 +70,8 @@ The plugin adds one step to seven AI-DLC stages, and one new stage.
 The plugin also adds rows to `/aidlc --doctor`: the installed files, and the
 place of each plugin step in its stage.
 
-Core AI-DLC does not do step 2 today: `code-generation` does not read
-`observability-design`. This plugin adds that input.
+Core AI-DLC does not do part of step 5 today: `code-generation` does not
+read `observability-design`. This plugin adds that input.
 
 The contract names no vendor and no backend. It states only the interface
 the service gives to the platform. The real collector belongs to the
