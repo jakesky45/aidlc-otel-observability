@@ -137,7 +137,16 @@ installed, so you can select it again.
 
 - **Java, on Spring Boot**, with the OpenTelemetry Java agent or the
   OpenTelemetry Spring Boot starter, built with Maven or Gradle. Every real
-  run and every test fixture is a Spring Boot service.
+  run and every test fixture is a Spring Boot service. The runs cover:
+  - new services (`mvp` scope) and existing services (`feature` scope)
+  - HTTP journeys, an untraced health probe, and a scheduled job
+  - PostgreSQL, with its client spans
+  - alarms and SLOs written for Amazon Managed Service for Prometheus and
+    for Amazon CloudWatch
+  - values that must stay out of telemetry, in headers and in query strings
+
+  The last two runs, on 0.2.19, were clean: no hand fix, no plugin change,
+  and no stop caused by the plugin.
 - **Other Java frameworks** (Quarkus, Micronaut, plain Java) should work on
   the Java agent path, because no agent rule needs Spring. They are not
   tested.
