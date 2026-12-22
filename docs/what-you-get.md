@@ -150,13 +150,13 @@ For example in CI, with the plan that the stage wrote:
 ```bash
 bun .claude/tools/otel-observability-verify.ts \
   --plan <intent>/construction/otel-observability-verify/otel-observability-verify-plan.json \
-  --out evidence.json
+  --out evidence.json --strict
 ```
 
-Build the service before you run it. The tool prints PASS or FAIL and
-writes `"pass": true` or `false` in the evidence file. It exits 0 in both
-cases, so that the stage can write its report. In CI, fail the job on the
-file, for example with `jq -e .pass evidence.json`.
+Build the service before you run it. Add `--strict` in CI: the tool then
+exits 1 on FAIL. Without it, the tool exits 0 on PASS and on FAIL, so that
+the stage can write its report; the result is `"pass"` in the evidence
+file.
 
 ### Check that every handed target has a verdict
 

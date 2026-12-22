@@ -1,7 +1,7 @@
 // Unit tests for the verify tool's checks. They use captured OTLP JSON lines
 // shaped like the collector's file exporter output, so they need no collector.
 import { describe, expect, test } from "bun:test";
-import { artifactCheck, collectorConfig, evaluate, fill, findForbidden, forbiddenCheck, JAVA_AGENT_DISTRO, javaAgentUrl, javaToolOptions, parseCaptured, pick, validatePlan, zipEntries, type VerifyPlan } from "../tools/otel-observability-verify.ts";
+import { artifactCheck, collectorConfig, evaluate, exitCode, fill, findForbidden, forbiddenCheck, JAVA_AGENT_DISTRO, javaAgentUrl, javaToolOptions, parseCaptured, parseFlags, pick, validatePlan, zipEntries, type VerifyPlan } from "../tools/otel-observability-verify.ts";
 
 const res = (name: string, ns = "orders") => ({
   attributes: [
@@ -568,5 +568,18 @@ describe("0.2.19: values that must not leave the service", () => {
   test("a line that does not parse fails the check, unless it is the partial last line", () => {
     expect(forbiddenCheck(leakPlan, `${span}\n{"resourceMetrics": [ broken\n${span}\n`)?.pass).toBe(false);
     expect(forbiddenCheck(leakPlan, `${span}\n{"resourceMetrics": [ partial`)?.pass).toBe(true);
+  });
+});
+
+describe("1.0.0: --strict for CI", () => {
+  test("without --strict, a finished run exits 0 on PASS and on FAIL", () => {
+    expect(parseFlags(["--plan", "p", "--out", "o"]).strict).toBe(false);
+    expect(exitCode(true, false)).toBe(0);
+    expect(exitCode(false, false)).toBe(0);
+  });
+  test("with --strict, FAIL exits 1 and PASS exits 0", () => {
+    expect(parseFlags(["--plan", "p", "--out", "o", "--strict"]).strict).toBe(true);
+    expect(exitCode(true, true)).toBe(0);
+    expect(exitCode(false, true)).toBe(1);
   });
 });

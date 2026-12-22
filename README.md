@@ -6,8 +6,8 @@ An [AI-DLC](https://github.com/awslabs/aidlc-workflows) plugin. It makes the
 services that AI-DLC builds observable with OpenTelemetry from the first
 commit, and it proves the result before the work leaves Construction.
 
-Status: 0.2.19, preview. Tested on AI-DLC 2.12.0 with Claude Code, for Java
-services on Spring Boot. See [What is tested](#4-what-is-tested).
+Status: 1.0.0. Tested on AI-DLC 2.12.0 with Claude Code, for Java services
+on Spring Boot. See [What is tested](#4-what-is-tested).
 
 The plugin follows the idea in
 [RFC #3343](https://github.com/awslabs/aidlc-workflows/issues/3343):
@@ -99,7 +99,7 @@ platform and is not a requirement of the service.
 
 ## 2. Install
 
-From 1.0, install the plugin through Claude Code's plugin store:
+Install the plugin through Claude Code's plugin store:
 
 ```text
 /plugin marketplace add jakesky45/aidlc-otel-observability
@@ -113,8 +113,10 @@ plugin's SessionStart hook composes it into the project. Run
 If your organisation sets `strictKnownMarketplaces`, an administrator must
 allow the `jakesky45-plugins` catalogue first.
 
-Before 1.0, build the plugin and compose it by hand, as
-[docs/development.md](docs/development.md) shows.
+To update, run `/plugin marketplace update jakesky45-plugins`, then
+`/plugin update otel-observability@jakesky45-plugins`. The catalogue points at
+a release tag, so you get a new version only when one is released. To build
+from source instead, see [docs/development.md](docs/development.md).
 
 ## 3. Use it
 
@@ -150,7 +152,8 @@ installed, so you can select it again.
     for Amazon CloudWatch
   - values that must stay out of telemetry, in headers and in query strings
 
-  The last two runs, on 0.2.19, were clean: no hand fix, no plugin change,
+  The last two runs, on 0.2.19 (the same plugin content as 1.0.0), were
+  clean: no hand fix, no plugin change,
   and no stop caused by the plugin.
 - **Other Java frameworks** (Quarkus, Micronaut, plain Java) should work on
   the Java agent path, because no agent rule needs Spring. They are not

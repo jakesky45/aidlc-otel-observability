@@ -3,6 +3,28 @@
 Each release says what changed and why. Most changes came from a real
 AI-DLC run that found a gap.
 
+## 1.0.0 (22 Dec 2026)
+
+The first release for general use. The plugin content is the same as
+0.2.19, which had two clean runs on different scenarios: a new service
+with the Java agent and Gradle, and an existing service with the starter,
+a scheduled job and Amazon CloudWatch (see `docs/readiness.md`).
+
+- Distribution: the catalogue `jakesky45-plugins` (`aidlc.marketplace` in
+  the manifest). Install with `/plugin marketplace add
+  jakesky45/aidlc-otel-observability` and `/plugin install
+  otel-observability@jakesky45-plugins`. The `release` branch holds the
+  built plugin, and each release is a tag on it.
+- Verify tool: `--strict` exits 1 on FAIL, for CI. Without it the exit code
+  stays 0 on PASS and on FAIL, as the stage needs. Why: a CI job that ran
+  the tool passed on FAIL.
+- Docs: a README in the order of AI-DLC's own plugin README, a diagram, and
+  three guides: OpenTelemetry basics, what you get and how to run it, and
+  existing services. The developer notes moved to `docs/development.md`.
+- CI: the GitHub Actions are on their current releases (Node 20 warning).
+- Checked against AI-DLC `main` of 22 Dec 2026: validate, build, the
+  install test and every step anchor.
+
 ## 0.2.19 (20 Dec 2026)
 
 Found by the third parking-permits run (plugin 0.2.18: no hand fix, no

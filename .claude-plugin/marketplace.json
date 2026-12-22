@@ -1,0 +1,18 @@
+{
+  "name": "jakesky45-plugins",
+  "owner": {
+    "name": "Jake Kudiersky"
+  },
+  "description": "AI-DLC plugins by jakesky45.",
+  "plugins": [
+    {
+      "name": "otel-observability",
+      "description": "Makes the services that AI-DLC builds observable with OpenTelemetry, and proves it before the work leaves Construction. Java first.",
+      "source": {
+        "source": "github",
+        "repo": "jakesky45/aidlc-otel-observability",
+        "ref": "v1.0.0"
+      }
+    }
+  ]
+}

@@ -25,7 +25,10 @@
 //
 // Usage:
 //   bun otel-observability-verify.ts --plan <verify-plan.json> --out <evidence.json>
-//        [--collector-version 0.167.0] [--cache-dir <dir>]
+//        [--collector-version 0.167.0] [--cache-dir <dir>] [--strict]
+//
+// The exit code is 0 when the run finished, PASS or FAIL: the stage reads the
+// result from the evidence file. With --strict, a FAIL exits 1, for CI.
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -34,7 +37,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 
-export const PLUGIN_VERSION = "0.2.19";
+export const PLUGIN_VERSION = "1.0.0";
 // The fixture collector version. Move it on with plugin releases, after the
 // tests pass on the new version.
 export const PINNED_COLLECTOR_VERSION = "0.167.0";
@@ -775,16 +778,18 @@ interface Flags {
   out?: string;
   version: string;
   cacheDir: string;
+  strict: boolean;
 }
 
-function parseFlags(argv: string[]): Flags {
-  const f: Flags = { version: PINNED_COLLECTOR_VERSION, cacheDir: join(homedir(), ".cache", "aidlc-otel-observability") };
+export function parseFlags(argv: string[]): Flags {
+  const f: Flags = { version: PINNED_COLLECTOR_VERSION, cacheDir: join(homedir(), ".cache", "aidlc-otel-observability"), strict: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--plan") f.plan = argv[++i];
     else if (a === "--out") f.out = argv[++i];
     else if (a === "--collector-version") f.version = argv[++i];
     else if (a === "--cache-dir") f.cacheDir = argv[++i];
+    else if (a === "--strict") f.strict = true;
   }
   return f;
 }
@@ -792,7 +797,7 @@ function parseFlags(argv: string[]): Flags {
 export async function main(argv: string[]): Promise<number> {
   const flags = parseFlags(argv);
   if (!flags.plan || !flags.out) {
-    process.stderr.write("usage: otel-observability-verify.ts --plan <verify-plan.json> --out <evidence.json>\n");
+    process.stderr.write("usage: otel-observability-verify.ts --plan <verify-plan.json> --out <evidence.json> [--strict]\n");
     return 2;
   }
   const planPath = resolve(flags.plan);
@@ -1016,7 +1021,12 @@ async function run(flags: Flags, plan: VerifyPlan, planPath: string, outPath: st
 
   for (const c of checks) process.stdout.write(`${c.pass ? "PASS" : c.required ? "FAIL" : "NOTE"}  ${c.id}: ${c.detail}\n`);
   process.stdout.write(`\n${evidence.pass ? "PASS" : "FAIL"}: ${failed.length} required check(s) failed. Evidence: ${outPath}\n`);
-  return 0;
+  return exitCode(evidence.pass, flags.strict);
+}
+
+// 0 when the run finished; with --strict, 1 on FAIL.
+export function exitCode(pass: boolean, strict: boolean): number {
+  return strict && !pass ? 1 : 0;
 }
 
 if (import.meta.main) {
